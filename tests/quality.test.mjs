@@ -2726,15 +2726,22 @@ test('a first alert load is dropped only when its area is replaced', async () =>
   let timers = 0;
   const harness = new Function('fetchAlerts', 'showAlerts', `
     let alertLoadToken = null, currentLat = null, currentLon = null, alertsTimer = null;
-    const ALERTS_REFRESH_MS = 1;
+    const ALERTS_REFRESH_MS = 1, ALERTS_OWN_FIRST_MS = 2000;
+    let ownAsked = 0;
+    let lastAlertSignature = null, ownTimer = null;
+    const setTimeout = fn => { ownTimer = fn; };
+    const fetchPointAlerts = async () => { ownAsked++; return [{ id: 'own' }]; };
+    const alertsSignature = alerts => alerts.map(a => a.id).join('|');
     const console = { error() {} };
+    const draw = showAlerts;
+    showAlerts = alerts => { lastAlertSignature = alertsSignature(alerts); draw(alerts); };
     function refreshAlerts() {}
     function clearInterval() {}
     function setInterval() { return ++globalThis.__timers; }
     let currentViewport = null;
     function alertViewportBounds() { return null; }
     async ${extractFunction('loadAlertsForArea')}
-    return { loadAlertsForArea, replaceArea: () => { alertLoadToken = null; } };
+    return { loadAlertsForArea, replaceArea: () => { alertLoadToken = null; }, ownFirst: () => ownTimer(), ownAsked: () => ownAsked };
   `)(() => new Promise(resolve => { resolveFetch = resolve; }), alerts => shown.push(alerts));
   globalThis.__timers = 0;
 
@@ -2746,8 +2753,48 @@ test('a first alert load is dropped only when its area is replaced', async () =>
   assert.deepEqual(shown, [[{ id: 'kept' }]]);
   timers = globalThis.__timers;
   assert.equal(timers, 1);
+  harness.ownFirst();   // (the wait ends later on: nothing is asked again)
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(harness.ownAsked(), 0);
 
-  // A newer area (clearAlerts) invalidates the in-flight load: nothing is drawn.
+  // A state list that takes its time: the place's own alerts are shown meanwhile.
+  const slow = harness.loadAlertsForArea(1, 2);
+  harness.ownFirst();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(shown.pop(), [{ id: 'own' }]);
+  resolveFetch([{ id: 'own' }, { id: 'nearby' }]);
+  await slow;
+  assert.equal(shown.pop().length, 2);
+  timers = globalThis.__timers;
+
+  // …and when they turn out to be all there are, they aren't drawn twice.
+  const same = harness.loadAlertsForArea(1, 2);
+  harness.ownFirst();
+  await new Promise(resolve => setImmediate(resolve));
+  resolveFetch([{ id: 'own' }]);
+  await same;
+  assert.deepEqual([shown.length, shown.pop()], [2, [{ id: 'own' }]]);
+  timers = globalThis.__timers;
+
+  // A newer area (clearAlerts) invalidates the in-flight load: nothing is drawn —
+  // neither the old place's own alerts…
+  const early = harness.loadAlertsForArea(3, 4);
+  harness.replaceArea();
+  harness.ownFirst();
+  await new Promise(resolve => setImmediate(resolve));
+  resolveFetch([{ id: 'stale' }]);
+  await early;
+  assert.equal(shown.length, 1);
+  // …nor its state's, whether its own were on show by then…
+  const later = harness.loadAlertsForArea(3, 4);
+  harness.ownFirst();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(shown.pop(), [{ id: 'own' }]);
+  harness.replaceArea();
+  resolveFetch([{ id: 'stale' }]);
+  await later;
+  assert.equal(shown.length, 1);
+  // …or not.
   const dropped = harness.loadAlertsForArea(3, 4);
   harness.replaceArea();
   resolveFetch([{ id: 'stale' }]);

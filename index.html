@@ -3423,7 +3423,7 @@ function cachedForecastPoP(stationId) {
 /* Point and state alert feeds use the same short TTL. This keeps nearby polygons
    current without multiplying requests during the two-minute refresh loop. */
 const pointAlertsCache = new Map();       // "lat,lon" → { alerts: Feature[], ts: number }
-const stateAlertsCache = new Map();       // state code → { alerts: Feature[], ts: number }
+const stateAlertsCache = new Map();       // state code(s), "KS,MO" → { alerts: Feature[], ts: number }
 const alertStateCache  = new Map();       // "lat,lon" → two-letter state code
 // Completed-value caches above enforce TTLs; these maps coalesce concurrent misses.
 const pointAlertsRequests = new Map();
@@ -3562,8 +3562,13 @@ function geometryIntersectsBounds(geometry, viewport) {
   });
 }
 
+/** The two-letter state a station is in, from its county's link ("…/county/KSC091" → KS); '' if unknown. */
+function stationState(feature) {
+  return /\/county\/([A-Z]{2})C\d{3}$/.exec(feature?.properties?.county || '')?.[1] || '';
+}
+
 /**
- * Keep every point alert, then add only same-state alerts with inline polygons
+ * Keep every point alert, then add only nearby states' alerts with inline polygons
  * that actually intersect the searched map view. Zone-only products are excluded;
  * resolving an entire state's zone inventory would be unnecessarily expensive.
  */
@@ -3683,7 +3688,10 @@ async function fetchAlertState(lat, lon) {
   }
 }
 
-/** Fetch and cache one state's active-alert index; stale data bridges transient failures. */
+/**
+ * Fetch and cache the active-alert index of a state, or of several ("KS,MO"); stale
+ * data bridges transient failures.
+ */
 async function fetchStateAlerts(state) {
   const cached = stateAlertsCache.get(state);
   if (cached && Date.now() - cached.ts < ALERTS_TTL_MS) return cached.alerts;
@@ -3727,7 +3735,8 @@ async function fetchStateAlerts(state) {
  * state metadata or state alert index cannot be reached.
  * @param {number} lat
  * @param {number} lon
- * @param {Object} viewport - map area (alertViewportBounds) regional polygons must touch
+ * @param {Object} viewport - map area (alertViewportBounds) regional polygons must touch;
+ *        its states (optional): those its stations are in
  */
 async function fetchAlerts(lat, lon, viewport) {
   const [pointAlerts, state] = await Promise.all([
@@ -3735,9 +3744,12 @@ async function fetchAlerts(lat, lon, viewport) {
     fetchAlertState(lat, lon)
   ]);
   if (pointAlerts === null) return null;
-  if (!state) return pointAlerts;
+  // The states of the stations shown count too: the circle around Kansas City, Missouri
+  // is half in Kansas, and a warning there must reach the stations inside it.
+  const states = [...new Set([state, ...(viewport?.states || [])])].filter(Boolean).sort();
+  if (!states.length) return pointAlerts;
 
-  const regionalAlerts = await fetchStateAlerts(state);
+  const regionalAlerts = await fetchStateAlerts(states.join(','));
   if (regionalAlerts === null) return pointAlerts;
   return mergeVisibleAlerts(pointAlerts, regionalAlerts, viewport);
 }
@@ -4417,10 +4429,10 @@ let stationsByDistance = [];
  * @param {Object} geoJSON  - FeatureCollection from the NOAA stations endpoint
  * @param {number} lat      - the searched point
  * @param {number} lon
- * @param {number} [minZoom] - the zoom the user had: the circle never zooms out past it
- * @returns {{west:number,south:number,east:number,north:number}|undefined} the
- *          circle's box (the map area the alert loader should look at), or
- *          undefined when no station was found (no circle is drawn then)
+ * @param {number} [minZoom] - the zoom the user chose: the circle never zooms out past it
+ * @returns {{west:number,south:number,east:number,north:number,states:string[]}|undefined}
+ *          the circle's box and the states its stations are in (where the alert loader
+ *          should look), or undefined when no station was found (no circle is drawn then)
  */
 function plotStations(geoJSON, lat, lon, minZoom) {
   clearStations();
@@ -4456,7 +4468,8 @@ function plotStations(geoJSON, lat, lon, minZoom) {
   stationsByDistance = inside.map(({ f }) => f.properties.stationIdentifier);   // (for the weather now)
   // An empty list (NOAA found no stations here): no "0 stations" circle.
   if (!inside.length) return undefined;
-  return drawSearchRadius(lat, lon, edgeMi, inside.length, minZoom);
+  return { ...drawSearchRadius(lat, lon, edgeMi, inside.length, minZoom),
+           states: [...new Set(inside.map(({ f }) => stationState(f)).filter(Boolean))] };
 }
 
 /* ── Search radius ──────────────────────────────────────────────────────────── */

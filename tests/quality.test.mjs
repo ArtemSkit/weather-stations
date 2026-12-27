@@ -1804,7 +1804,7 @@ test('alert areas stack smaller footprints on top and use danger to break area t
   assert.match(addGeometry, /restackAlertAreaLayers\(\)/);
 });
 
-test('nearby inline alert polygons are merged without adding unrelated regional alerts', () => {
+test('nearby inline alert polygons are merged without adding unrelated regional alerts', async () => {
   const factory = new Function(`
     ${extractFunction('alertGeometryBounds')}
     ${extractFunction('pointInPolygon')}
@@ -1882,6 +1882,20 @@ test('nearby inline alert polygons are merged without adding unrelated regional 
   assert.match(fetchAlerts, /fetchAlertState/);
   assert.match(fetchAlerts, /fetchStateAlerts/);
   assert.match(fetchAlerts, /mergeVisibleAlerts/);
+  // The circle around a city on a state line: the alerts of both states count.
+  const asked = [];
+  const load = vm.runInNewContext(`(() => { ${extractFunction('stationState')} async ${fetchAlerts} return { fetchAlerts, stationState }; })()`, {
+    fetchPointAlerts: async () => ['own'], fetchAlertState: async () => 'MO',
+    fetchStateAlerts: async states => { asked.push(states); return null; }, mergeVisibleAlerts: () => []
+  });
+  const states = ['MOC047', 'KSC091', 'KSC045'].map(county =>
+    load.stationState({ properties: { county: 'https://api.weather.gov/zones/county/' + county } }));
+  assert.deepEqual(states, ['MO', 'KS', 'KS']);
+  assert.equal(load.stationState({ properties: {} }), '');
+  assert.deepEqual([...await load.fetchAlerts(39.1, -94.58, { states })], ['own']);
+  await load.fetchAlerts(39.1, -94.58, {});
+  await load.fetchAlerts(39.1, -94.58, { states: ['KS'] });   // (the place's own state counts even with no station in it)
+  assert.deepEqual(asked, ['KS,MO', 'MO', 'KS,MO']);
   assert.match(extractFunction('fetchStateAlerts'), /alerts\/active\?area=\$\{encodeURIComponent\(state\)\}/);
 });
 
@@ -3172,7 +3186,7 @@ test('search radius: nearby stations only, and the circle edge keeps clear of ma
   // No stations: no "0 stations" circle. Markers go on the circle's copy of the
   // world (western Aleutians), while the warning check keeps NWS's longitudes.
   const plot = extractFunction('plotStations');
-  assert.match(plot, /if \(!inside\.length\) return undefined;\s*return drawSearchRadius/);
+  assert.match(plot, /if \(!inside\.length\) return undefined;\s*return \{ \.\.\.drawSearchRadius\([^)]*\),\s*states: \[\.\.\.new Set\(inside\.map\(\(\{ f \}\) => stationState\(f\)\)\.filter\(Boolean\)\)\] \};/);
   assert.match(plot, /const onScreenLng = lng \+ 360 \* Math\.round\(\(lon - lng\) \/ 360\);[\s\S]*makeStationMarker\([^)]*onScreenLng\)[\s\S]*stationRecords\.push\(\{ el, lat: la, lng \}\)/);
   // A map smaller than the fit padding is centred, not fitted at a nonsense zoom.
   const fitCalls = [], smallMap = {

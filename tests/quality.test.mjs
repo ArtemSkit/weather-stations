@@ -664,11 +664,11 @@ test('update flow survives file:// and blocked service-worker access', () => {
 });
 
 /** Run the page's real update-flow block (if (swContainer) {...}) with stub objects. */
-async function runUpdateFlow({ controller, active = null, waiting = null }) {
+async function runUpdateFlow({ controller, active = null, waiting = null, installing = null }) {
   const start = html.indexOf('if (swContainer) {');
   const block = html.slice(start, html.indexOf('} else {', start) + 1);
   const handlers = {};
-  const reg = { active, waiting, addEventListener() {}, update: async () => {} };
+  const reg = { active, waiting, installing, addEventListener() {}, update: async () => {} };
   const swContainer = {
     controller,
     addEventListener: (type, fn) => { handlers[type] = fn; },
@@ -746,6 +746,16 @@ test('update flow reloads only pages that were running an older release', async 
   // …but a later update accepted in another window does reload it.
   first.change();
   assert.equal(first.state.reloads, 1);
+
+  // An update already installing as the page loads ("updatefound" has passed) is announced
+  // once it is in — a first install isn't.
+  for (const [active, announced] of [[{}, 1], [null, 0]]) {
+    const worker = { state: 'installing', addEventListener: (type, fn) => { worker.changed = fn; } };
+    const early = await runUpdateFlow({ controller: null, active, installing: worker });
+    worker.state = 'installed';
+    worker.changed();
+    assert.equal(early.state.announced, announced);
+  }
 
   // Controlled page: an update taking over reloads exactly once.
   const normal = await runUpdateFlow({ controller: {}, active: {} });

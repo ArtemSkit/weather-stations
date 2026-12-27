@@ -2367,7 +2367,7 @@ if (swContainer) {
         if (reg.waiting && hasActiveWorker()) announceUpdate();
 
         // Detect a new worker finishing installation while the page is open.
-        reg.addEventListener('updatefound', () => {
+        const watchInstalling = () => {
           const newWorker = reg.installing;
           if (!newWorker) return;
           newWorker.addEventListener('statechange', () => {
@@ -2376,7 +2376,9 @@ if (swContainer) {
               announceUpdate();
             }
           });
-        });
+        };
+        reg.addEventListener('updatefound', watchInstalling);
+        watchInstalling();   // (one may already be installing: found as this page loaded)
 
         // Ask the browser to re-check sw.js for a newer version. Throttled so the
         // visibility/focus triggers below can't hammer the network. The clock starts

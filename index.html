@@ -4970,7 +4970,8 @@ function prepareAlertPopupPan(event) {
 /**
  * Size an alert popup for a click at (clientX, clientY) and set its auto-pan
  * padding so it clears the alert banner and an open station panel (shared by the
- * searched area's popups and the live-alert popups, 14C).
+ * searched area's popups and the live-alert popups, 14C). An open alert list that
+ * leaves the popup no room is folded.
  * @param {Object} options - the popup's options (changed in place)
  */
 function fitAlertPopup(options, clientX, clientY) {
@@ -5004,11 +5005,20 @@ function fitAlertPopup(options, clientX, clientY) {
     // by Leaflet's own auto-pan, possibly into the banner's column.
     const popupLeft = Math.min(clientX - halfWidth, mapBox.right - right - 2 * halfWidth);
     if (popupLeft < banner.right) {
-      const below = banner.bottom - mapBox.top + 8, beside = banner.right - mapBox.left + 8;
+      let below = banner.bottom - mapBox.top + 8;
+      const beside = banner.right - mapBox.left + 8, tooLong = below > mapBox.height / 2;
       // A list longer than half the map leaves too little room under it: the popup
       // goes beside it instead, where the map is wide enough for both.
-      if (below > mapBox.height / 2 && mapBox.width - beside - right >= 2 * halfWidth) left = beside;
-      else top = clampY(below);
+      if (tooLong && mapBox.width - beside - right >= 2 * halfWidth) left = beside;
+      else {
+        // (Where it isn't, as on phones, the list folds to its summary line, as in
+        // zoomToAlert, or it would cover the popup's title and ×.)
+        if (tooLong && alertBanner.classList.contains('expanded')) {
+          setAlertBannerExpanded(false, false);
+          below = alertBanner.getBoundingClientRect().bottom - mapBox.top + 8;
+        }
+        top = clampY(below);
+      }
     }
   }
   options.autoPanPaddingTopLeft = [left, top];

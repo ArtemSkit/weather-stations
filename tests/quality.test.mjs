@@ -962,15 +962,20 @@ test('alert popups pan clear of the banner and panel, and their × never covers 
   assert.match(html, /\.wx-alert-popup \.leaflet-popup-content \{[^}]*margin: 14px 40px 14px 16px;/);
   assert.match(html, /\.wx-alert-popup \.leaflet-popup-content \{ margin-right: 52px; \}/);
 
+  let folds = 0;   // how often the latest run folded the alert list
   /** Run prepareAlertPopupPan for a click at (x, y) on a given layout. */
   const run = ({ x, y, map, panelStyle = 'absolute', panelRect, bannerBottom = 260, closes = false, drag = false }) => {
     const options = {};
     const area = {}, owner = { getPopup: () => ({ options }) };
+    const banner = new Set(['visible', 'expanded']);
+    folds = 0;
     vm.runInNewContext(`(() => { ${extractFunction('fitAlertPopup')} ${extractFunction('endsMapDrag')} return ${extractFunction('prepareAlertPopupPan')}; })()`, {
       alertAreaOwners: new Map([[area, owner]]), activeAlertAreaOwner: closes ? owner : null,
       pressStartedInMap: true, map: { dragging: { moved: () => drag } },
+      setAlertBannerExpanded: (expanded, remember) => { assert.deepEqual([expanded, remember], [false, false]); folds++; banner.delete('expanded'); },
       document: { getElementById: () => ({ getBoundingClientRect: () => map }) },
-      alertBanner: { classList: { contains: () => true }, getBoundingClientRect: () => ({ bottom: bannerBottom, right: 346 }) },
+      alertBanner: { classList: { contains: c => banner.has(c) },
+                     getBoundingClientRect: () => ({ bottom: banner.has('expanded') ? bannerBottom : 160, right: 346 }) },
       popupPanel: { style: { display: 'block' }, getBoundingClientRect: () => panelRect },
       getComputedStyle: () => ({ position: panelStyle }),
       Math
@@ -1002,13 +1007,14 @@ test('alert popups pan clear of the banner and panel, and their × never covers 
   assert.deepEqual(viaPanel.bottomRight, [438, 16]);
   assert.deepEqual(viaPanel.topLeft, [16, 168]);
 
-  // A list longer than half the map: beside it when the map is wide enough, else as
-  // far under it as half the map.
-  assert.deepEqual(run({ x: 200, y: 400, map: desktop, panelRect: { left: 990, top: 116, bottom: 120 }, bannerBottom: 640 }).topLeft, [354, 16]);
-  assert.deepEqual(run({ x: 200, y: 400, map: narrow, panelRect: { left: 690, top: 116, bottom: 120 }, bannerBottom: 640 }).topLeft, [16, 300]);
-  // A click that opens nothing fits nothing: one that closes this popup, or ends a drag.
-  const click = { x: 200, y: 400, map: narrow, panelRect: { left: 690, top: 116, bottom: 120 } };
-  assert.deepEqual([run({ ...click, closes: true }).topLeft, run({ ...click, drag: true }).topLeft], [[], []]);
+  // A list longer than half the map: beside it when the map is wide enough, else the
+  // list folds to its summary line and the popup goes under that.
+  assert.deepEqual([run({ x: 200, y: 400, map: desktop, panelRect: { left: 990, top: 116, bottom: 120 }, bannerBottom: 640 }).topLeft, folds], [[354, 16], 0]);
+  const long = { x: 200, y: 400, map: narrow, panelRect: { left: 690, top: 116, bottom: 120 }, bannerBottom: 640 };
+  assert.deepEqual([run(long).topLeft, folds], [[16, 68], 1]);
+  // …but not for a click that opens nothing: one that closes this popup, or ends a drag.
+  assert.deepEqual([run({ ...long, closes: true }).topLeft, folds], [[], 0]);
+  assert.deepEqual([run({ ...long, drag: true }).topLeft, folds], [[], 0]);
 
   // Phone: full-width banner, bottom sheet, and a popup narrow enough that its ×
   // stays on a 360px screen.

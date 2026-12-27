@@ -5642,11 +5642,11 @@ function showAlertFocus(shapes, label, at) {
 }
 
 /*
- * Live alerts (14C) arrive without their text or places: those come from each
+ * Live alerts (14C) arrive without their text, subject or places: those come from each
  * alert's NWS record (only NOAA's own /alerts/ links), fetched a few at a time
  * and kept (records never change; a new message gets a new id).
  */
-const alertRecordCache = new Map();   // alert id → { headline, detail, areaDesc }
+const alertRecordCache = new Map();   // alert id → { props (as NWS sent them), headline, detail, areaDesc, subject }
 const ALERT_RECORD_CACHE_LIMIT = 300;
 const ALERT_RECORD_CONCURRENCY = 4;
 const alertRecordQueue = [];
@@ -5680,12 +5680,14 @@ function loadAlertRecord(id, url) {
       const p = data?.properties;
       if (!response.ok || !p) throw new Error(`HTTP ${response.status}`);
       setBoundedCache(alertRecordCache, id, {
+        props: p,
         headline: p.headline || '',
         detail: [p.description, p.instruction].map(unwrapAlertText).filter(Boolean).join('\n\n'),
-        areaDesc: p.areaDesc || ''
+        areaDesc: p.areaDesc || '',
+        subject: alertSubject(p)
       }, ALERT_RECORD_CACHE_LIMIT);
       alertRecordFailedAt.delete(id);
-      scheduleLiveBannerRefresh();   // their places (and text) can now be shown
+      scheduleLiveBannerRefresh();   // their places, text and subject can now be shown
       return true;
     } catch (_) {
       // Places stay unknown; opening the card tries again at once.
@@ -5731,6 +5733,7 @@ function scheduleLiveBannerRefresh() {
     if (!liveAlertsOn) return;
     liveBannerSignature = null;   // same alerts, more known about them
     renderLiveBanner();
+    renderLiveLabels();           // a statement's chip can now say what it is about
   }, 300);
 }
 
@@ -6339,8 +6342,8 @@ async function refreshAlerts() {
    need a separate download per county/zone outline (20–40 MB nationwide).
 
    While live alerts are on, the searched area's own alert polygons (14B) are
-   hidden so nothing is drawn twice; the alert banner and the red station rings
-   still describe the searched place.
+   hidden so nothing is drawn twice, and the alert banner lists the alerts in view
+   (renderLiveBanner); the red station rings still describe the searched place.
    ───────────────────────────────────────────────────────────────────────────── */
 const LIVE_ALERTS_URL = 'https://mapservices.weather.noaa.gov/eventdriven/rest/services/WWA/watch_warn_adv/MapServer/1/query';
 
@@ -7083,9 +7086,9 @@ function liveChipSpots(pieces, view) {
 /**
  * Label the live alerts in view, each inside its own area (see liveChipSpots) — the
  * most serious alerts first (and the largest of a kind), one chip for neighbouring
- * alerts of the same type, none overlapping another label (a chip that won't fit
- * at one spot tries the next), and at most LIVE_LABEL_LIMIT, so a zoomed-out view
- * isn't buried in chips.
+ * alerts of the same type and name, none overlapping another label (a chip that
+ * won't fit at one spot tries the next), and at most LIVE_LABEL_LIMIT, so a
+ * zoomed-out view isn't buried in chips.
  */
 function renderLiveLabels() {
   // A chip taken away under the pointer gets no mouseout: put its alert's light out.
@@ -7111,15 +7114,17 @@ function renderLiveLabels() {
       box = box ? { s: Math.min(box.s, part.s), w: Math.min(box.w, part.w), n: Math.max(box.n, part.n), e: Math.max(box.e, part.e) }
                 : part;
     }
-    candidates.push({ props, pieces, ...best, box, parts });
+    const text = shortAlertLabel(props.prod_type, alertRecordCache.get(props.cap_id)?.subject);
+    candidates.push({ props, pieces, text, ...best, box, parts });
   }
   candidates.sort((a, b) =>
     (LIVE_SIG_RANK[b.props.sig] ?? 0) - (LIVE_SIG_RANK[a.props.sig] ?? 0) || b.area - a.area);
   // Neighbouring alerts of one type read as one area (each office issues its own:
   // a heat wave can be five Heat Advisories side by side down California), so one
   // chip names them all and the limited chips name more kinds of alert. Neighbours:
-  // the same type, with a piece of one touching or overlapping a piece of the other
-  // — told by the pieces' boxes (their outlines would cost too much on every move),
+  // the same type and name (two statements can be about different things), with a
+  // piece of one touching or overlapping a piece of the other — told by the pieces'
+  // boxes (their outlines would cost too much on every move),
   // piece by piece: an alert's zones can lie far apart, and a box round them all
   // would swallow a separate area between them — chained, so a whole run of them
   // is one group. (Each group's chip goes to its first: the most serious and
@@ -7127,7 +7132,7 @@ function renderLiveLabels() {
   const groupOf = candidates.map((_, i) => i);
   const root = i => (groupOf[i] === i ? i : (groupOf[i] = root(groupOf[i])));
   const touch = (a, b) => a.s <= b.n && b.s <= a.n && a.w <= b.e && b.w <= a.e;
-  const neighbours = (a, b) => a.props.prod_type === b.props.prod_type && touch(a.box, b.box) &&
+  const neighbours = (a, b) => a.props.prod_type === b.props.prod_type && a.text === b.text && touch(a.box, b.box) &&
     a.parts.some(p => b.parts.some(q => touch(p, q)));
   for (let i = 1; i < candidates.length; i++) {
     for (let j = 0; j < i; j++) {
@@ -7159,11 +7164,10 @@ function renderLiveLabels() {
     !placed.some(o => Math.abs(o.x - pt.x) < o.half + half + 6 && Math.abs(o.y - pt.y) < 22) &&
     !obstacles.some(r => pt.x + half > r.left - 4 && pt.x - half < r.right + 4 &&
                          pt.y + 10 > r.top - 4 && pt.y - 10 < r.bottom + 4);
-  for (const [index, { props, pieces, at: middle }] of candidates.entries()) {
+  for (const [index, { props, pieces, text, at: middle }] of candidates.entries()) {
     if (placed.length >= LIVE_LABEL_LIMIT) break;
     const group = root(index);
-    if (named.has(group)) continue;   // a neighbour of the same type already says it
-    const text = shortAlertLabel(props.prod_type);
+    if (named.has(group)) continue;   // a neighbour of the same name already says it
     const half = halfOf(props.prod_type, text);
     // Its spots inside the area, roomiest first: at each, the middle of the stretch,
     // then slid toward either end (still inside), until one is clear of the others.
@@ -7220,27 +7224,29 @@ function renderLiveBanner() {
   if (signature === liveBannerSignature) return;
   liveBannerSignature = signature;
   liveBannerFeatures = features;
-  prefetchLiveAlertPlaces();   // first, so the headers know which places are on the way
+  prefetchLiveAlertRecords();   // first, so the headers know which places are on the way
   renderAlertBanner(features, true);
 }
 
-/** The live alerts the banner lists now (for loading their places). */
+/** The live alerts the banner lists now (for loading their records). */
 let liveBannerFeatures = [];
-const LIVE_PLACES_PREFETCH = 60;   // a zoomed-out view can list hundreds
+const LIVE_RECORDS_PREFETCH = 60;   // a zoomed-out view can list hundreds
 
 /**
- * Load the places of the listed live alerts (from their NWS records), the most
- * serious first — only while the list is open, and at most LIVE_PLACES_PREFETCH.
+ * Load the NWS records of the listed live alerts, the most serious first, at most
+ * LIVE_RECORDS_PREFETCH of each: for their places, only while the list is open; and
+ * always the statements', whose chips and summary line say what they are about.
  */
-function prefetchLiveAlertPlaces() {
-  if (!liveAlertsOn || alertBannerCollapsed) return;
-  // The top ones first, then those still without places: filtering first would take
-  // the next 60 each time a record arrives (and redraws), working through every
-  // alert in view — and past the record cache's size, round and round for ever.
-  queueAlertRecords(sortAlerts(liveBannerFeatures)
-    .slice(0, LIVE_PLACES_PREFETCH)
-    .filter(f => !alertAreaDesc(f))
-    .map(f => ({ id: alertId(f), url: f.properties.detailsUrl })));
+function prefetchLiveAlertRecords() {
+  if (!liveAlertsOn) return;
+  // (Always the same top ones: skipping those already loaded before counting would
+  // take the next 60 each time a record arrives and redraws, working through every
+  // alert in view — and past the record cache's size, round and round for ever.)
+  const sorted = sortAlerts(liveBannerFeatures);
+  const statements = sorted.filter(f => !typeNamesHazard(f.properties.event));
+  const wanted = [...(alertBannerCollapsed ? [] : sorted.slice(0, LIVE_RECORDS_PREFETCH)),
+                  ...statements.slice(0, LIVE_RECORDS_PREFETCH)];
+  queueAlertRecords(wanted.map(f => ({ id: alertId(f), url: f.properties.detailsUrl })));   // (each once)
 }
 
 /** Everything that follows the view in live mode: count and key, labels, banner. */
@@ -7261,20 +7267,21 @@ function openLiveAlertPopup(props, latlng, clickEvent) {
                   expires: props.expiration };
   const options = { className: 'wx-alert-popup', autoPan: true };
   fitAlertPopup(options, clickEvent.clientX, clickEvent.clientY);
-  const popup = L.popup(options).setLatLng(latlng).setContent(alertAreaPopupHtml(basic, color));
+  // Its NWS record, when the banner or an earlier click has already loaded it.
+  const id = props.cap_id || props.url;
+  const record = () => alertRecordCache.get(id)?.props;
+  const popup = L.popup(options).setLatLng(latlng).setContent(alertAreaPopupHtml(record() || basic, color));
   livePopup = popup;
   livePopupCapId = props.cap_id;
   popup.on('remove', () => { if (livePopup === popup) livePopup = null; });
   popup.openOn(map);
 
-  if (!isTrustedNwsApiUrl(props.url, '/alerts/')) return;   // only follow NWS's own links
-  fetchJsonWithTimeout(props.url).then(({ response, data }) => {
-    if (livePopup !== popup || !response.ok || !data?.properties) return;
-    popup.setContent(alertAreaPopupHtml(data.properties, color));
-  }).catch(() => { /* the basic popup stays */ });
+  if (record()) return;
+  loadAlertRecord(id, props.url).then(loaded => {   // (failed: the basic popup stays)
+    if (loaded && livePopup === popup) popup.setContent(alertAreaPopupHtml(record(), color));
+  });
 }
 
-/** Turn live alerts on or off. */
 /**
  * Turn live alerts on or off.
  * @param {boolean} on

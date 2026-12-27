@@ -1349,6 +1349,46 @@ test('a weather statement says what it is about', () => {
   assert.equal(alertSubject({ event: 'Special Weather Statement', parameters: null, description: '...' }), '');
 });
 
+test('a live alert takes what it is about from its NWS record', async () => {
+  // A loaded record brings the whole answer (for the popup) and what it is about; the
+  // list and the chips on the map are then redrawn to say it.
+  const got = { alertRecordCache: new Map(), alertRecordInFlight: new Map(), alertRecordFailedAt: new Map(), ALERT_RECORD_CACHE_LIMIT: 9,
+    setBoundedCache: (cache, key, value) => cache.set(key, value), isTrustedNwsApiUrl: () => true, redraws: 0,
+    scheduleLiveBannerRefresh: () => { got.redraws++; },
+    fetchJsonWithTimeout: async () => ({ response: { ok: true }, data: { properties: { event: 'Special Weather Statement',
+      headline: 'H', description: 'A snow squall will affect the foothills.', areaDesc: 'Boulder' } } }) };
+  assert.equal(await vm.runInNewContext(`${alertSubjectSource} async ${extractFunction('loadAlertRecord')} loadAlertRecord('s9', 'u')`, got), true);
+  assert.deepEqual([got.alertRecordCache.get('s9').subject, got.alertRecordCache.get('s9').props.areaDesc, got.redraws], ['Snow squall', 'Boulder', 1]);
+  assert.match(extractFunction('scheduleLiveBannerRefresh'), /renderLiveBanner\(\);\s*renderLiveLabels\(\);/);
+  // The popup of a live alert: at once with what the map knows, then with that record —
+  // unless another popup has taken its place.
+  const pops = [];
+  let arrived;
+  const popKit = { livePopup: null, livePopupCapId: null, map: {}, alertRecordCache: new Map(), liveAlertTextColor: () => 'red', fitAlertPopup() {},
+    alertAreaPopupHtml: p => p.event + '|' + (p.description || ''), loadAlertRecord: () => new Promise(resolve => { arrived = resolve; }),
+    L: { popup: () => { const pop = { setLatLng: () => pop, setContent: text => { pop.text = text; return pop; }, on() {}, openOn() {} }; pops.push(pop); return pop; } } };
+  const openPop = vm.runInNewContext(`(${extractFunction('openLiveAlertPopup')})`, popKit);
+  const statement = { prod_type: 'Special Weather Statement', cap_id: 's9', url: 'u' };
+  openPop(statement, {}, {});
+  assert.equal(pops[0].text, 'Special Weather Statement|');
+  popKit.alertRecordCache.set('s9', { props: { event: 'Special Weather Statement', description: 'Snow squall' } });
+  arrived(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pops[0].text, 'Special Weather Statement|Snow squall');
+  popKit.alertRecordCache.clear();
+  openPop(statement, {}, {});
+  popKit.livePopup = {};
+  popKit.alertRecordCache.set('s9', { props: { event: 'late', description: 'late' } });
+  arrived(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pops[1].text, 'Special Weather Statement|', 'a popup no longer shown is left alone');
+  openPop(statement, {}, {});
+  assert.equal(pops[2].text, 'late|late', 'a record already loaded is shown at once');
+  // The searched area's own labels say it as well, and the highlight's.
+  assert.match(extractFunction('drawAlertArea'), /shortAlertLabel\(p\.event, alertSubject\(p\)\)/);
+  assert.match(html, /const event = \(card\.querySelector\('\.alert-about'\) \|\| card\.querySelector\('\.alert-event'\)\)\?\.textContent/);
+});
+
 test('alert times never invent an end and show a future start', () => {
   const helpers = `
     ${escapeHtmlSource}
@@ -1512,9 +1552,21 @@ test('alert times never invent an end and show a future start', () => {
   assert.match(extractFunction('queueAlertRecords'), /Date\.now\(\) - \(alertRecordFailedAt\.get\(id\) \?\? -Infinity\) < ALERT_RECORD_RETRY_MS/);
   // No record to load (blank or foreign link): never queued, so never "Finding the places…".
   assert.match(extractFunction('queueAlertRecords'), /if \(!isTrustedNwsApiUrl\(url, '\/alerts\/'\)\) continue;/);
-  // Live places: the top 60 alerts, then those still without places — not the
-  // next 60 each time a record arrives (which never ends past the cache's size).
-  assert.match(extractFunction('prefetchLiveAlertPlaces'), /\.slice\(0, LIVE_PLACES_PREFETCH\)\s*\.filter\(f => !alertAreaDesc\(f\)\)/);
+  // Live records: always the same top 60 alerts — not the next 60 each time a
+  // record arrives (which never ends past the cache's size) — and the statements,
+  // which say what they are about even while the list is folded away.
+  const prefetch = { liveAlertsOn: true, alertBannerCollapsed: false, asked: [], alertRecordCache: new Map(),
+    queueAlertRecords: items => { prefetch.asked = [...new Set(Array.from(items, item => item.id))]; }, sortAlerts: list => list };
+  prefetch.liveBannerFeatures = [...Array(100).keys()].map(i => ({ id: 'w' + i, properties: { event: 'Flood Warning', detailsUrl: 'u' } }))
+    .concat({ id: 's1', properties: { event: 'Marine Weather Statement', detailsUrl: 'u' } });
+  vm.runInNewContext(`${html.match(/const LIVE_RECORDS_PREFETCH = .*/)[0]}
+    ${extractFunction('typeNamesHazard')} ${extractFunction('alertId')}
+    ${extractFunction('prefetchLiveAlertRecords')}; this.run = prefetchLiveAlertRecords;`, prefetch);
+  prefetch.run();
+  assert.deepEqual([prefetch.asked.length, prefetch.asked[0], prefetch.asked[59], prefetch.asked[60]], [61, 'w0', 'w59', 's1']);
+  prefetch.alertBannerCollapsed = true;
+  prefetch.run();
+  assert.deepEqual(prefetch.asked, ['s1']);
   assert.match(extractFunction('loadAlertCardDetails'), /updateAlertScrollHint\(\);\s*\/\/ the card's new height/);
   // The bar says "More alerts below" only while another alert (a card or a group)
   // starts past the banner's bottom edge (under the bar's ~28 px); when only the rest
@@ -3462,7 +3514,7 @@ test('live alert chips: one for neighbouring alerts of a type, the most serious 
     clickLiveAlert: (props, e) => ctx.clicked.push(props.cap_id + ' @' + e.latlng),
     liveLabelLayer: { clearLayers: () => { chips.length = 0; } },
     liveLabelObstacles: () => [], liveObstacleKey: () => '', liveLabelObstaclesSeen: '',
-    shortAlertLabel: type => type.toUpperCase(), liveAlertTextColor: () => '#fff', liveAlertColor: () => '#483D8B', escapeHtml: s => s,
+    shortAlertLabel: (type, subject) => (subject || type).toUpperCase(), alertRecordCache: new Map(), liveAlertTextColor: () => '#fff', liveAlertColor: () => '#483D8B', escapeHtml: s => s,
     map: { getBounds: () => bounds(20, -130, 50, -80), latLngToContainerPoint: ll => point(toPt(ll).x, toPt(ll).y),
            getSize: () => point(1000, 600), containerPointToLatLng: p => ({ lat: 50 - p.y / 20, lng: p.x / 20 - 130 }),
            getContainer: () => ({}) },
@@ -3527,6 +3579,20 @@ test('live alert chips: one for neighbouring alerts of a type, the most serious 
   assert.ok(freeze, 'the Freeze Warning keeps a chip');
   assert.ok(freeze.at.lat > 42 && freeze.at.lat < 48 && freeze.at.lng > -116 && freeze.at.lng < -104, 'inside its own area');
   assert.ok(Math.abs(freeze.at.lat - 45) * 20 >= 22, 'clear of the Gale Warning chip');
+  // Two statements side by side about different things: a chip each, saying what;
+  // about the same thing (or neither known yet), one chip for both.
+  ctx.liveAlertsDrawnInView = () => new Map([
+    alert('p1', 'Special Weather Statement', 'S', 40, -120, 45, -110),
+    alert('p2', 'Special Weather Statement', 'S', 40, -110, 45, -100)
+  ]);
+  ctx.render();
+  assert.deepEqual(chips.map(c => c.text), ['SPECIAL WEATHER STATEMENT']);
+  ctx.alertRecordCache.set('p1', { subject: 'Snow Squall' }).set('p2', { subject: 'Dense Fog' });
+  ctx.render();
+  assert.deepEqual(chips.map(c => c.text).sort(), ['DENSE FOG', 'SNOW SQUALL']);
+  ctx.alertRecordCache.set('p2', { subject: 'Snow Squall' });
+  ctx.render();
+  assert.deepEqual(chips.map(c => c.text), ['SNOW SQUALL']);
   ctx.liveAlertsDrawnInView = saved;
   assert.deepEqual(moved.sort((a, b) => a - b), [-121, -109, -95]);
 });

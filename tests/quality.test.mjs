@@ -4934,6 +4934,9 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
   assert.match(html, /document\.addEventListener\('visibilitychange', renewForecast\);\s*window\.addEventListener\('online', renewForecast\);/);
   // The button opens it afresh: the click event must not arrive as "refresh".
   assert.match(html, /forecastBtn\.addEventListener\('click', \(\) => openForecast\(\)\);/);
+  // A press outside the sheet closes it; text selected in the sheet and let go outside doesn't.
+  assert.match(html, /forecastDialog\.addEventListener\('pointerdown', e => \{ pressOnBackdrop = e\.target === forecastDialog; \}\);/);
+  assert.match(html, /if \(e\.target === forecastDialog\) \{ if \(pressOnBackdrop\) forecastDialog\.close\(\); \}/);
   // (Touch screens: FIND, not the search box — no keyboard popping up.)
   assert.match(html, /forecastDialog\.addEventListener\('close', \(\) => \{[\s\S]*?if \(!forecastBtn\.hidden \|\| !stranded\) return;\s*\(window\.matchMedia\('\(pointer: coarse\)'\)\.matches \? searchBtn : zipInput\)\.focus\(\);/);
   // Phones: the home-bar room is inside the sheet, so a tap there doesn't close it.

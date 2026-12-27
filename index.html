@@ -9567,8 +9567,12 @@ document.querySelector('.fc-tabs').addEventListener('keydown', e => {
   (toHours ? fcTabHours : fcTabDays).focus();
   e.preventDefault();
 });
+// A press on the backdrop (outside the sheet) closes it — one that starts there: text
+// selected in the sheet with the mouse let go outside counts as a click there too.
+let pressOnBackdrop = false;
+forecastDialog.addEventListener('pointerdown', e => { pressOnBackdrop = e.target === forecastDialog; });
 forecastDialog.addEventListener('click', e => {
-  if (e.target === forecastDialog) forecastDialog.close();    // the backdrop (outside the sheet)
+  if (e.target === forecastDialog) { if (pressOnBackdrop) forecastDialog.close(); }
   else if (e.target.closest('.fc-retry')) {
     // The button is about to be replaced: keep keyboard focus in the dialog, on the open tab.
     (fcTabDays.getAttribute('aria-selected') === 'true' ? fcTabDays : fcTabHours).focus();

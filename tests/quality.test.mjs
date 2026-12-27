@@ -1387,9 +1387,9 @@ test('a live alert takes what it is about from its NWS record', async () => {
   // unless another popup has taken its place.
   const pops = [];
   let arrived;
-  const popKit = { livePopup: null, livePopupCapId: null, map: {}, alertRecordCache: new Map(), liveAlertTextColor: () => 'red', fitAlertPopup() {},
+  const popKit = { livePopup: null, livePopupCapId: null, userMovedMap: false, map: {}, alertRecordCache: new Map(), liveAlertTextColor: () => 'red', fitAlertPopup() {},
     alertAreaPopupHtml: p => p.event + '|' + (p.description || ''), loadAlertRecord: () => new Promise(resolve => { arrived = resolve; }),
-    L: { popup: () => { const pop = { setLatLng: () => pop, setContent: text => { pop.text = text; return pop; }, on() {}, openOn() {} }; pops.push(pop); return pop; } } };
+    L: { popup: options => { const pop = { options, setLatLng: () => pop, setContent: text => { pop.text = text; return pop; }, on() {}, openOn() {} }; pops.push(pop); return pop; } } };
   const openPop = vm.runInNewContext(`(${extractFunction('openLiveAlertPopup')})`, popKit);
   const statement = { prod_type: 'Special Weather Statement', cap_id: 's9', url: 'u' };
   openPop(statement, {}, {});
@@ -1398,15 +1398,23 @@ test('a live alert takes what it is about from its NWS record', async () => {
   arrived(true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(pops[0].text, 'Special Weather Statement|Snow squall');
+  assert.equal(pops[0].options.autoPan, true, 'the map makes room for the longer text');
+  popKit.alertRecordCache.clear();
+  openPop(statement, {}, {});
+  popKit.userMovedMap = true;
+  popKit.alertRecordCache.set('s9', { props: { event: 'moved', description: 'in time' } });
+  arrived(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([pops[1].text, pops[1].options.autoPan], ['moved|in time', false], '…but never jumps back under the user');
   popKit.alertRecordCache.clear();
   openPop(statement, {}, {});
   popKit.livePopup = {};
   popKit.alertRecordCache.set('s9', { props: { event: 'late', description: 'late' } });
   arrived(true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(pops[1].text, 'Special Weather Statement|', 'a popup no longer shown is left alone');
+  assert.equal(pops[2].text, 'Special Weather Statement|', 'a popup no longer shown is left alone');
   openPop(statement, {}, {});
-  assert.equal(pops[2].text, 'late|late', 'a record already loaded is shown at once');
+  assert.equal(pops[3].text, 'late|late', 'a record already loaded is shown at once');
   // The searched area's own labels say it as well, and the highlight's.
   assert.match(extractFunction('drawAlertArea'), /shortAlertLabel\(p\.event, alertSubject\(p\)\)/);
   assert.match(html, /const event = \(card\.querySelector\('\.alert-about'\) \|\| card\.querySelector\('\.alert-event'\)\)\?\.textContent/);

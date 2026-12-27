@@ -7356,7 +7356,9 @@ function openLiveAlertPopup(props, latlng, clickEvent) {
 
   if (record()) return;
   loadAlertRecord(id, props.url).then(loaded => {   // (failed: the basic popup stays)
-    if (loaded && livePopup === popup) popup.setContent(alertAreaPopupHtml(record(), color));
+    if (!loaded || livePopup !== popup) return;
+    popup.options.autoPan = !userMovedMap;   // (the map must not jump back under the user)
+    popup.setContent(alertAreaPopupHtml(record(), color));
   });
 }
 

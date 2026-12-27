@@ -252,7 +252,7 @@ Click any station badge on the map — or focus it with `Tab` and press `Enter` 
 
 | Field | Source |
 |---|---|
-| **Temperature** | °F (large) + °C (smaller, muted) side by side, in whole degrees like weather.gov |
+| **Temperature** | °F (large) + °C (smaller, muted) side by side, in whole degrees like weather.gov; when NOAA's feed leaves it out, it is read from the station's own report (METAR) |
 | **Conditions** | Text description (e.g. "Partly Cloudy") |
 | **Dewpoint** | °F |
 | **Humidity** | Relative humidity % |
@@ -260,7 +260,7 @@ Click any station badge on the map — or focus it with `Tab` and press `Enter` 
 | **Wind** | Speed in whole mph + compass direction, or **Calm** |
 | **Gusts** | mph — or "None" when the wind isn't gusting (stations only report gusts while it gusts). The 5-minute reports sometimes leave a gust out even then, so a gust from the station's last 15 minutes stays shown, with its age ("5 min ago") |
 | **Visibility** | Miles, as US reports give them — fractions (0.25, 0.75…) below 3 mi, whole or half miles above |
-| **Pressure** | Altimeter setting (the "barometer" reading US reports use) in inHg; sea-level pressure only if that is missing |
+| **Pressure** | Altimeter setting (the "barometer" reading US reports use) in inHg, also read from the station's own report when the feed leaves it out; sea-level pressure only if both lack it |
 | **Sky / Weather** | Total sky cover — the layer with the most cover and its base, to the nearest 100 ft (no height for a clear sky; *Obscured* with the vertical visibility when fog or snow hides the sky) — plus present weather in words when it adds to the description |
 | **Precip Chance (this hr)** | Real probability of precipitation for the current hour, shown as % with a colour-gradient fill bar |
 

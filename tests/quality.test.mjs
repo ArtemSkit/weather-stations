@@ -365,6 +365,27 @@ test('station lookup uses the documented gridpoint flow and shares its /points a
   assert.match(extractFunction('loadStationsAt'), /if \(!stationMarkers\.length\) showToast\(/);
 });
 
+test('a value the feed left out is read from the station\'s own report', () => {
+  const fill = vm.runInNewContext(`(${extractFunction('fillFromRawReport')})`, { String });
+  const read = (rawMessage, props = {}) => {
+    const p = { temperature: { value: null }, barometricPressure: { value: null }, rawMessage, ...props };
+    fill(p);
+    return [p.temperature.value, p.barometricPressure.value && +(p.barometricPressure.value / 3386.389).toFixed(2)];
+  };
+  // Denver, December 27, 2026: to the tenth from the remarks, the altimeter from the report.
+  assert.deepEqual(read('KDEN 270253Z 16012KT 10SM CLR M06/M15 A3033 RMK AO2 SLP302 T10561150 50004'), [-5.6, 30.33]);
+  assert.deepEqual(read('KAPA 270253Z 16012KT 1/2SM FG 06/M15 A2992 RMK AO2 T00561150'), [5.6, 29.92]);
+  // Whole degrees without them ("1/2SM" and a runway's "R06L/2000FT" are no temperature).
+  assert.deepEqual(read('KBJC 270253Z 16012KT 1/2SM R06L/2000FT FG M02/ A3001'), [-2, 30.01]);
+  assert.deepEqual(read('KBJC 270253Z 16012KT 10SM CLR 21/08'), [21, null]);
+  assert.deepEqual(read(''), [null, null]);
+  assert.deepEqual(read(undefined), [null, null]);
+  // What the feed did send stays.
+  assert.deepEqual(read('KDEN 270253Z M06/M15 A3033', { temperature: { value: 0 }, barometricPressure: { value: 3386.389 * 30 } }), [0, 30]);
+  assert.doesNotThrow(() => fill(undefined));
+  assert.match(extractFunction('fetchObservations'), /fillFromRawReport\(data\?\.properties\);\s*return data;/);
+});
+
 test('manifest paths are portable and app versions stay synchronized', () => {
   assert.equal(manifest.id, './');
   assert.equal(manifest.scope, './');

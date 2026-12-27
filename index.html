@@ -3268,6 +3268,30 @@ async function fetchStationPoint(stationId) {
 }
 
 /**
+ * Fill in a temperature or altimeter setting the feed left empty although the station's
+ * own report has it ("KDEN 270253Z … M06/M15 A3033 RMK … T10561150"): the airport's
+ * temperature is then not a "—", nor its sea-level pressure (a different quantity)
+ * shown in the altimeter's place.
+ * @param {Object} [props] - the observation's properties (changed in place)
+ */
+function fillFromRawReport(props) {
+  const [report, remarks = ''] = String(props?.rawMessage || '').split(/\sRMK\s/);
+  if (!report) return;
+  if (props.temperature?.value == null) {
+    // T10561150: to the tenth (1 = below zero); else the report's whole degrees (M = minus).
+    const exact = /\bT([01])(\d{3})[01]\d{3}\b/.exec(remarks);
+    const whole = /\s(M?)(\d{2})\/(?:M?\d{2})?(?=\s|$)/.exec(report);
+    const c = exact ? exact[2] / 10 : whole ? +whole[2] : null;
+    const below = exact ? exact[1] === '1' : whole?.[1] === 'M';
+    if (c != null) props.temperature = { value: below ? -c : c };
+  }
+  if (props.barometricPressure?.value == null) {
+    const altimeter = /\sA(\d{4})(?=\s|$)/.exec(report);   // A3033: 30.33 inHg
+    if (altimeter) props.barometricPressure = { value: altimeter[1] / 100 * 3386.389 };
+  }
+}
+
+/**
  * Fetch the most recent observation from a specific NOAA station.
  * Endpoint: GET https://api.weather.gov/stations/{stationId}/observations/latest
  *
@@ -3285,6 +3309,7 @@ async function fetchObservations(stationId) {
     throw Object.assign(new Error(`Station "${stationId}" not found or has no recent observations`), { status: 404 });
   }
   if (!res.ok) throw new Error(`NOAA observations API returned HTTP ${res.status}`);
+  fillFromRawReport(data?.properties);
   return data;
 }
 

@@ -4909,17 +4909,22 @@ function openAlertPopupElement() {
 }
 
 /**
+ * Whether a click only ends a mouse drag of the map: browsers fire one then, and
+ * Leaflet ignores it. Its "moved" flag only resets on the next press ON the map, so
+ * the click's press must have started there too; keyboard clicks (detail 0) never count.
+ */
+function endsMapDrag(event) {
+  return !!event.detail && pressStartedInMap && !!map.dragging?.moved();
+}
+
+/**
  * Apply the alert-popup click contract before Leaflet handles the click:
  * - the active area toggles closed and consumes the event;
  * - a different area continues to Leaflet so it replaces and repositions the popup;
  * - every other outside click closes the popup normally.
  */
 function handleAlertPopupClickAway(event) {
-  // Browsers fire a click when a mouse drag (map pan) ends; Leaflet ignores it,
-  // and so must we, or panning the map would close the popup. Leaflet's "moved"
-  // flag only resets on the next press ON the map, so also require that this
-  // click's press started there, and never skip keyboard clicks (detail 0).
-  if (event.detail && pressStartedInMap && map.dragging?.moved()) return;
+  if (endsMapDrag(event)) return;   // (panning the map must not close the popup)
   const popup = openAlertPopupElement();
   if (!popup) return;
   const target = event.target;
@@ -4956,9 +4961,10 @@ function handleAlertPopupEscape(event) {
  */
 function prepareAlertPopupPan(event) {
   const area = event.target?.closest?.('.wx-alert-area');
-  const popup = area ? alertAreaOwners.get(area)?.getPopup?.() : null;
-  if (!popup) return;
-  fitAlertPopup(popup.options, event.clientX, event.clientY);
+  const owner = area && alertAreaOwners.get(area);
+  // Only for a click that opens a popup, not one that closes it or ends a map drag.
+  if (!owner || owner === activeAlertAreaOwner || endsMapDrag(event)) return;
+  fitAlertPopup(owner.getPopup().options, event.clientX, event.clientY);
 }
 
 /**

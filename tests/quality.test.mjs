@@ -963,18 +963,19 @@ test('alert popups pan clear of the banner and panel, and their × never covers 
   assert.match(html, /\.wx-alert-popup \.leaflet-popup-content \{ margin-right: 52px; \}/);
 
   /** Run prepareAlertPopupPan for a click at (x, y) on a given layout. */
-  const run = ({ x, y, map, panelStyle = 'absolute', panelRect, bannerBottom = 260 }) => {
+  const run = ({ x, y, map, panelStyle = 'absolute', panelRect, bannerBottom = 260, closes = false, drag = false }) => {
     const options = {};
-    const area = {};
-    vm.runInNewContext(`(() => { ${extractFunction('fitAlertPopup')} return ${extractFunction('prepareAlertPopupPan')}; })()`, {
-      alertAreaOwners: new Map([[area, { getPopup: () => ({ options }) }]]),
+    const area = {}, owner = { getPopup: () => ({ options }) };
+    vm.runInNewContext(`(() => { ${extractFunction('fitAlertPopup')} ${extractFunction('endsMapDrag')} return ${extractFunction('prepareAlertPopupPan')}; })()`, {
+      alertAreaOwners: new Map([[area, owner]]), activeAlertAreaOwner: closes ? owner : null,
+      pressStartedInMap: true, map: { dragging: { moved: () => drag } },
       document: { getElementById: () => ({ getBoundingClientRect: () => map }) },
       alertBanner: { classList: { contains: () => true }, getBoundingClientRect: () => ({ bottom: bannerBottom, right: 346 }) },
       popupPanel: { style: { display: 'block' }, getBoundingClientRect: () => panelRect },
       getComputedStyle: () => ({ position: panelStyle }),
       Math
-    })({ target: { closest: () => area }, clientX: x, clientY: y });
-    return { ...options, topLeft: [...options.autoPanPaddingTopLeft], bottomRight: [...options.autoPanPaddingBottomRight] };
+    })({ target: { closest: () => area }, clientX: x, clientY: y, detail: 1 });
+    return { ...options, topLeft: [...options.autoPanPaddingTopLeft || []], bottomRight: [...options.autoPanPaddingBottomRight || []] };
   };
   const desktop = { top: 100, bottom: 700, left: 0, right: 1000, width: 1000, height: 600 };
   const panel = { left: 670, top: 116, bottom: 500 };
@@ -1005,6 +1006,9 @@ test('alert popups pan clear of the banner and panel, and their × never covers 
   // far under it as half the map.
   assert.deepEqual(run({ x: 200, y: 400, map: desktop, panelRect: { left: 990, top: 116, bottom: 120 }, bannerBottom: 640 }).topLeft, [354, 16]);
   assert.deepEqual(run({ x: 200, y: 400, map: narrow, panelRect: { left: 690, top: 116, bottom: 120 }, bannerBottom: 640 }).topLeft, [16, 300]);
+  // A click that opens nothing fits nothing: one that closes this popup, or ends a drag.
+  const click = { x: 200, y: 400, map: narrow, panelRect: { left: 690, top: 116, bottom: 120 } };
+  assert.deepEqual([run({ ...click, closes: true }).topLeft, run({ ...click, drag: true }).topLeft], [[], []]);
 
   // Phone: full-width banner, bottom sheet, and a popup narrow enough that its ×
   // stays on a 360px screen.
@@ -1066,7 +1070,7 @@ test('round-9 fixes: narrow header, drag vs click, pin-mode banner, colours, Loc
   assert.match(html, /\.search-bar input \{\s*flex: 1;\s*min-width: 0;/);
   // Drag vs click: run the real handler with Leaflet's "moved" flag still set.
   let closed = 0;
-  const handler = pressInMap => vm.runInNewContext(`(${extractFunction('handleAlertPopupClickAway')})`, {
+  const handler = pressInMap => vm.runInNewContext(`${extractFunction('endsMapDrag')} (${extractFunction('handleAlertPopupClickAway')})`, {
     pressStartedInMap: pressInMap,
     map: { dragging: { moved: () => true }, closePopup: () => { closed++; } },
     openAlertPopupElement: () => ({ contains: () => false }),
@@ -1729,6 +1733,7 @@ test('alert popup selection toggles, switches areas, and closes on click-away or
     [differentAreaElement, differentAlertAreaOwner]
   ]);
   const clickAway = new Function('openAlertPopupElement', 'map', 'alertAreaOwners', 'activeAlertAreaOwner', 'livePopup', `
+    ${extractFunction('endsMapDrag')}
     ${extractFunction('handleAlertPopupClickAway')}
     return handleAlertPopupClickAway;
   `)(openAlertPopupElement, mapStub, alertAreaOwners, activeAlertAreaOwner, null);
@@ -3781,7 +3786,7 @@ test('live alerts: NWS colours, readable popup text, one view request at a time'
     map: { closePopup() {} }, openAlertPopupElement: () => ({ contains: () => false }),
     livePopup: { isOpen: () => true }, livePopupCapId: 'cap-1', liveClosingClick: null
   };
-  const clickAway = vm.runInNewContext(`(${extractFunction('handleAlertPopupClickAway')})`, ctx);
+  const clickAway = vm.runInNewContext(`${extractFunction('endsMapDrag')} (${extractFunction('handleAlertPopupClickAway')})`, ctx);
   const click = { detail: 1, target: { closest: () => null }, stopPropagation() {} };
   clickAway(click);
   assert.equal(ctx.liveClosingClick.event, click);

@@ -300,6 +300,7 @@ test('API-provided NWS links cannot redirect browser fetches to another origin',
 test('station lookup uses the documented gridpoint flow and shares its /points answer', async () => {
   const requested = [];
   const alertStateCache = new Map();
+  let nearby = [{ id: 'near' }], pages = [], pointExtra = {};
   const fetchStations = new Function('fetchJsonWithTimeout', 'alertStateCache', 'isTrustedNwsApiUrl', `
     const ALERT_STATE_CACHE_LIMIT = 100;
     function setBoundedCache(cache, key, value) { cache.set(key, value); }
@@ -311,16 +312,57 @@ test('station lookup uses the documented gridpoint flow and shares its /points a
     return url.includes('/points/')
       ? { response: { ok: true, status: 200 }, data: { properties: {
           observationStations: 'https://api.weather.gov/gridpoints/LWX/95,71/stations',
-          relativeLocation: { properties: { state: 'VA' } } } } }
-      : { response: { ok: true, status: 200 }, data: { features: [] } };
-  }, alertStateCache, url => url.startsWith('https://api.weather.gov/gridpoints/'));
+          relativeLocation: { properties: { state: 'VA' } }, ...pointExtra } } }
+      : { response: { ok: true, status: 200 }, data: url.includes('/gridpoints/') ? { features: nearby } : pages.shift() };
+  }, alertStateCache, (url, path) => url.startsWith('https://api.weather.gov' + path));
 
-  await fetchStations(38.8867, -77.0947);
+  assert.deepEqual((await fetchStations(38.8867, -77.0947)).features, [{ id: 'near' }]);
   assert.deepEqual(requested, [
     'https://api.weather.gov/points/38.8867,-77.0947',
     'https://api.weather.gov/gridpoints/LWX/95,71/stations'
   ]);
   assert.equal(alertStateCache.get('38.8867,-77.0947'), 'VA', 'alerts must not re-request /points');
+
+  // An office whose own list is empty (Anchorage's): the whole state's, page by page —
+  // never following a link off NOAA's API. Only its airport stations (four-letter names),
+  // as in an office's own list: private ones and webcams mostly never report.
+  const next = 'https://api.weather.gov/stations?state%5B0%5D=VA&limit=500&cursor=x';
+  const named = (...ids) => ids.map(stationIdentifier => ({ properties: { stationIdentifier } }));
+  nearby = [];
+  pages = [{ features: named('KDCA', 'VEIAPANC', '0025W'), pagination: { next } },
+           { features: named('KIAD', 'AP123'), pagination: { next: 'https://evil.example/stations' } }];
+  requested.length = 0;
+  assert.deepEqual((await fetchStations(38.8867, -77.0947)).features.map(f => f.properties.stationIdentifier), ['KDCA', 'KIAD']);
+  assert.deepEqual(requested.slice(2), ['https://api.weather.gov/stations?state=VA&limit=500', next]);
+  // A spot on the water is in a sea zone (PK: Alaska's waters), which has no station
+  // list: the nearest town's state has. Its alerts are still the sea's.
+  pointExtra = { forecastZone: 'https://api.weather.gov/zones/forecast/PKZ740', relativeLocation: { properties: { state: 'AK' } } };
+  pages = [{ features: named('PANC') }];
+  requested.length = 0;
+  assert.equal((await fetchStations(61.15, -150.3)).features.length, 1);
+  assert.equal(requested[2], 'https://api.weather.gov/stations?state=AK&limit=500');
+  assert.equal(alertStateCache.get('61.1500,-150.3000'), 'PK');
+  // On land its own county decides, even when the nearest town is across the state line.
+  pointExtra = { county: 'https://api.weather.gov/zones/county/MOC095', relativeLocation: { properties: { state: 'KS' } } };
+  pages = [];
+  requested.length = 0;
+  await fetchStations(39.1, -94.6);
+  assert.equal(requested[2], 'https://api.weather.gov/stations?state=MO&limit=500');
+  // No list linked at all (American Samoa): the territory's own, straight away.
+  pointExtra = { observationStations: null, county: 'https://api.weather.gov/zones/county/ASC010' };
+  pages = [{ features: named('NSTU', '001AS') }];
+  requested.length = 0;
+  assert.deepEqual((await fetchStations(-14.2756, -170.702)).features.map(f => f.properties.stationIdentifier), ['NSTU']);
+  assert.deepEqual(requested.slice(1), ['https://api.weather.gov/stations?state=AS&limit=500']);
+  // …but a link off NOAA's API is refused, and so is a point with neither a list nor a state.
+  requested.length = 0;
+  pointExtra = { observationStations: 'https://evil.example/stations' };
+  await assert.rejects(fetchStations(40, -105), /no station list/);
+  pointExtra = { observationStations: null, relativeLocation: null };
+  await assert.rejects(fetchStations(40, -105), /no station list/);
+  assert.ok(requested.every(url => url.includes('/points/')), 'nothing else was asked for');
+  // Still nothing: the search says so instead of leaving a bare map.
+  assert.match(extractFunction('loadStationsAt'), /if \(!stationMarkers\.length\) showToast\(/);
 });
 
 test('manifest paths are portable and app versions stay synchronized', () => {

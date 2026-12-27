@@ -199,6 +199,7 @@ NOAA's station list for a location covers its whole forecast area — often 150�
 
 - about every station **within 50 miles**, or the **nearest 8** when fewer are that close;
 - the circle's edge sits just past the last station shown, nudged a little in or out so it doesn't cut through a marker on your screen (never below the nearest 8). Every station inside the edge is shown, so the distance in its label is true.
+- when NOAA's own list for the area is empty (seen for its Anchorage office) or missing (American Samoa), the airport stations in the whole state's list are used instead; if there are none at all, the app says so.
 
 A **glowing circle** marks that area, with a label such as **"8 stations · within 41 mi"**. Nothing is drawn inside the circle; the glow, a slowly turning dotted ring and a gentle dimming of the map are all **outside** it. The map zooms in to fit the circle — but never zooms **out** for it: if you are already zoomed in closer (say, Locate Me while looking at a few streets), the map keeps your zoom and just moves to the spot. The circle grows out from the searched point (instantly when the system asks for reduced motion). A direct `?station=` link shows just that station, without a circle.
 

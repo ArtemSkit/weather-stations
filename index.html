@@ -3199,7 +3199,7 @@ try {
  *
  * @param   {number} lat  - Latitude (4 decimal places precision)
  * @param   {number} lon  - Longitude
- * @returns {Promise<Object>} GeoJSON FeatureCollection of stations
+ * @returns {Promise<{features: Object[]}>} the stations' GeoJSON Features
  * @throws  {Error} on non-2xx response
  */
 async function fetchStations(lat, lon) {
@@ -3217,14 +3217,35 @@ async function fetchStations(lat, lon) {
   const state = pointStateCode(point?.properties);
   if (state) setBoundedCache(alertStateCache, key, state, ALERT_STATE_CACHE_LIMIT);
 
+  // For a spot on the water, the state of the nearest town ("state" is the sea's: PK).
+  const { county, relativeLocation, observationStations: stationsUrl } = point?.properties || {};
+  const landState = (!county && relativeLocation?.properties?.state) || state;
   // A linked URL from the response must stay on NOAA's own API before we fetch it.
-  const stationsUrl = point?.properties?.observationStations;
-  if (!stationsUrl || !isTrustedNwsApiUrl(stationsUrl, '/gridpoints/')) {
+  if (stationsUrl ? !isTrustedNwsApiUrl(stationsUrl, '/gridpoints/') : !landState) {
     throw new Error('NOAA returned no station list for this location');
   }
-  const { response: res, data } = await fetchJsonWithTimeout(stationsUrl);
-  if (!res.ok) throw new Error(`NOAA stations API returned HTTP ${res.status}`);
-  return data;
+  if (stationsUrl) {
+    const { response: res, data } = await fetchJsonWithTimeout(stationsUrl);
+    if (!res.ok) throw new Error(`NOAA stations API returned HTTP ${res.status}`);
+    if (data?.features?.length || !landState) return { features: data?.features || [] };
+  }
+
+  // NOAA's list for some offices is empty although they have stations (Anchorage's,
+  // December 2026), and American Samoa has none at all: take the whole state's (or
+  // territory's), page by page — plotStations keeps the ones near the point. (Browsers
+  // keep its pages for a day.) Only its airport stations, as in an office's own list:
+  // those have four-letter names. The rest are private stations, webcams and snow
+  // gauges, and many of them never report.
+  const features = [];
+  let url = `https://api.weather.gov/stations?state=${landState}&limit=500`;
+  for (let page = 0; page < 10 && url && isTrustedNwsApiUrl(url, '/stations'); page++) {
+    const { response, data: list } = await fetchJsonWithTimeout(url);
+    if (!response.ok) throw new Error(`NOAA stations API returned HTTP ${response.status}`);
+    if (!list?.features?.length) break;   // (past the last page it answers with none)
+    features.push(...list.features.filter(f => /^[A-Z0-9]{4}$/.test(f?.properties?.stationIdentifier || '')));
+    url = list.pagination?.next;
+  }
+  return { features };
 }
 
 /**
@@ -4751,6 +4772,7 @@ async function loadStationsAt(lat, lon, gen) {
     settledSearch = searchGeneration;
     setStatus('ok', stationCountLabel());
     hideOverlay();
+    if (!stationMarkers.length) showToast('NOAA lists no weather stations for this area');
   }
 
   // Fetch and display any active dangerous-weather alerts for this area, then keep

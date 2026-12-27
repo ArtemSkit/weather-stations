@@ -5480,8 +5480,11 @@ function rememberOpenAlertCard(id) {
  * choice, not one made for them).
  */
 function setAlertBannerExpanded(expanded, remember) {
+  const toggle = alertBanner.querySelector('[data-role="toggle"]');
+  // Keyboard focus inside the list, about to be hidden, goes to the summary button.
+  if (!expanded && alertBanner.contains(document.activeElement)) toggle?.focus({ preventScroll: true });
   alertBanner.classList.toggle('expanded', expanded);
-  alertBanner.querySelector('[data-role="toggle"]')?.setAttribute('aria-expanded', String(expanded));
+  toggle?.setAttribute('aria-expanded', String(expanded));
   alertBannerCollapsed = !expanded;
   if (remember) {
     try { localStorage.setItem(ALERT_BANNER_COLLAPSED_KEY, expanded ? '0' : '1'); } catch (_) { /* storage blocked */ }
@@ -5556,11 +5559,9 @@ function zoomToAlert(id, label = '') {
   let box = alertBanner.getBoundingClientRect();
   const column = box.width < mapBox.width * 0.6;   // desktop: banner beside the area
   // Phones: the open list spans the top of the map and would cover the area — fold
-  // it to its summary line (for now: a reload brings back the user's own setting),
-  // and keep the keyboard focus, which was on the button now hidden, on the banner.
+  // it to its summary line (for now: a reload brings back the user's own setting).
   if (!column && alertBanner.classList.contains('expanded')) {
     setAlertBannerExpanded(false, false);
-    alertBanner.querySelector('[data-role="toggle"]')?.focus({ preventScroll: true });
     box = alertBanner.getBoundingClientRect();
   }
   const topLeft = column

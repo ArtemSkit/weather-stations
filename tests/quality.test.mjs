@@ -1619,21 +1619,28 @@ test('alert times never invent an end and show a future start', () => {
   assert.match(zoom, /shown = true;\s*appZoom = map\.getZoom\(\);/);
   // On phones (the banner a strip across the top) the open list would cover the
   // area: it folds first — not remembered for reloads — and the room left for the
-  // banner is measured after, with the focus kept on the banner's summary button.
-  assert.match(zoom, /let box = alertBanner\.getBoundingClientRect\(\);\s*const column = [^\n]*\n[\s\S]*?if \(!column && alertBanner\.classList\.contains\('expanded'\)\) \{\s*setAlertBannerExpanded\(false, false\);\s*alertBanner\.querySelector\('\[data-role="toggle"\]'\)\?\.focus\(\{ preventScroll: true \}\);\s*box = alertBanner\.getBoundingClientRect\(\);\s*\}\s*const topLeft = column/);
+  // banner is measured after.
+  assert.match(zoom, /let box = alertBanner\.getBoundingClientRect\(\);\s*const column = [^\n]*\n[\s\S]*?if \(!column && alertBanner\.classList\.contains\('expanded'\)\) \{\s*setAlertBannerExpanded\(false, false\);\s*box = alertBanner\.getBoundingClientRect\(\);\s*\}\s*const topLeft = column/);
   const classes = new Set(['visible', 'expanded']), attrs = {}, stored = {};
-  const bannerKit = { alertBannerCollapsed: false, liveAlertsOn: false, ALERT_BANNER_COLLAPSED_KEY: 'k', hints: 0,
+  const bannerKit = { alertBannerCollapsed: false, liveAlertsOn: false, ALERT_BANNER_COLLAPSED_KEY: 'k', hints: 0, focused: 0,
+    document: { activeElement: 'a card' },
     alertBanner: { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: c => classes.has(c) },
-                   querySelector: () => ({ setAttribute: (k, v) => { attrs[k] = v; } }) },
+                   contains: el => el === 'a card',
+                   querySelector: () => ({ setAttribute: (k, v) => { attrs[k] = v; }, focus: () => { assert.ok(classes.has('expanded'), 'before its card is hidden'); bannerKit.focused++; } }) },
     localStorage: { setItem: (k, v) => { stored[k] = v; } } };
-  vm.runInNewContext(`${extractFunction('setAlertBannerExpanded')}
+  const fold = vm.runInNewContext(`${extractFunction('setAlertBannerExpanded')}
     function updateAlertScrollHint() { hints++; }
-    setAlertBannerExpanded(false, false);   // folded for the user (Show this area on the map)`, bannerKit);
+    () => setAlertBannerExpanded(false, false)   // folded for the user (Show this area on the map)`, bannerKit);
+  fold();
   assert.equal(classes.has('expanded'), false);
   assert.equal(attrs['aria-expanded'], 'false');
   assert.equal(bannerKit.alertBannerCollapsed, true, 'later renders keep it folded');
   assert.deepEqual(Object.keys(stored), [], 'but a reload brings back the user\'s own setting');
   assert.equal(bannerKit.hints, 1);
+  assert.equal(bannerKit.focused, 1, 'keyboard focus in the list goes to its summary button');
+  bannerKit.document.activeElement = 'the map';
+  fold();
+  assert.equal(bannerKit.focused, 1, 'focus elsewhere is left alone');
   // The summary button is the user's own choice: remembered.
   assert.match(html, /if \(role === 'toggle'\) \{\s*setAlertBannerExpanded\(!alertBanner\.classList\.contains\('expanded'\), true\);/);
   // A new search takes it away too.

@@ -6020,8 +6020,11 @@ function alertAreaPopupHtml(props, color) {
     ${head}${area}`;
 }
 
-/** Draw one alert geometry (Polygon/MultiPolygon) with label and click popup. */
-function addAlertGeometryToMap(geom, props, hue, label) {
+/**
+ * Draw one alert geometry (Polygon/MultiPolygon) with label and click popup.
+ * `complete` is false when some of its zone outlines couldn't be loaded.
+ */
+function addAlertGeometryToMap(geom, props, hue, label, complete = true) {
   // Comma-separated hsl() — Leaflet applies this as an SVG fill/stroke attribute,
   // where the space-separated CSS Color 4 form isn't reliably parsed on older Safari.
   const color = `hsl(${hue}, 85%, 62%)`;
@@ -6043,6 +6046,9 @@ function addAlertGeometryToMap(geom, props, hue, label) {
     className: 'wx-alert-popup', autoPan: true, autoPanPadding: [16, 16], maxWidth: 320
   });
 
+  // Tracked before it is drawn: a shape Leaflet draws but can't label (an empty part)
+  // must still be taken off the map with its alert.
+  alertAreaLayers.push({ layer, props, geometry: geom, complete });
   alertAreaGroup.addLayer(layer);
 
   // GeometryCollections add an intermediate FeatureGroup, so descend until each
@@ -6084,7 +6090,6 @@ function addAlertGeometryToMap(geom, props, hue, label) {
     permanent: true, direction: 'center', className: 'alert-area-label', interactive: false
   });
 
-  alertAreaLayers.push({ layer, props, geometry: geom });
   restackAlertAreaLayers();
 }
 
@@ -6118,7 +6123,7 @@ function fetchZoneGeometry(url) {
   setBoundedCache(zoneGeomCache, url, request, ZONE_GEOM_CACHE_LIMIT);
   // Settle the shared request. Only transient failures (undefined) are evicted, so
   // a later render asks again; permanent absence (null) and real outlines stay
-  // cached so refreshes don't refetch them and rebuild every alert layer.
+  // cached so refreshes don't refetch them.
   function settle(geom) {
     if (geom === undefined && zoneGeomCache.get(url) === request) zoneGeomCache.delete(url);
     resolveRequest(geom);
@@ -6135,7 +6140,7 @@ function fetchZoneGeometry(url) {
       } else if (res.status !== 408 && res.status !== 425 &&
                  res.status !== 429 && res.status < 500) {
         // Retrying a permanent client error (most commonly an expired zone URL)
-        // on every alert tick only churns layers and can close an open popup.
+        // on every alert tick would only waste requests.
         geom = null;
       }
     } catch {
@@ -6162,13 +6167,27 @@ function clearAlertAreas() {
  * Draw the footprint of every active alert. Inline geometry is drawn immediately;
  * zone-only alerts have their outline fetched and drawn afterwards (best effort,
  * guarded so a slow fetch can't paint onto a newer render).
+ *
+ * An alert that is already on the map stays as it is (an id never changes its
+ * content), so the popup the user is reading survives when other alerts arrive.
+ * One drawn with outlines missing stays too, until it can be drawn better.
  * @param {Object[]} features - GeoJSON alert Features from fetchAlerts()
  */
 function renderAlertAreas(features) {
-  clearAlertAreas();
+  const seq = ++alertAreaSeq;   // zone outlines still on their way for an earlier render are dropped
   alertAreasNeedRetry = false;
-  const seq = alertAreaSeq;
+  const ids = new Set((features || []).map(f => f.properties?.id).filter(Boolean));
+  const done = new Set();
+  for (const entry of alertAreaLayers.splice(0)) {
+    if (ids.has(entry.props.id)) {
+      alertAreaLayers.push(entry);
+      if (entry.complete) done.add(entry.props.id);
+    } else {
+      alertAreaGroup.removeLayer(entry.layer);   // (closes its popup too)
+    }
+  }
   (features || []).forEach(f => {
+    if (done.has(f.properties?.id)) return;
     // One malformed geometry must not stop every later alert from being drawn.
     try {
       drawAlertArea(f, seq);
@@ -6197,9 +6216,18 @@ function drawAlertArea(f, seq) {
   Promise.all(zones.map(fetchZoneGeometry)).then(geoms => {
     if (seq !== alertAreaSeq) return;                     // superseded by a newer render
     const parts = geoms.filter(Boolean);
-    if (geoms.some(geom => geom === undefined)) alertAreasNeedRetry = true;
+    const complete = !geoms.includes(undefined);          // (undefined: worth asking again)
+    if (!complete) alertAreasNeedRetry = true;
     if (!parts.length) return;                            // no outlines resolved — skip
-    addAlertGeometryToMap({ type: 'GeometryCollection', geometries: parts }, p, hue, label);
+    // An earlier drawing with outlines missing makes way for this one — at a later
+    // tick if its popup is open, which taking it away would close.
+    const earlier = alertAreaLayers.find(entry => p.id && entry.props.id === p.id);
+    if (earlier && earlier.layer === activeAlertAreaOwner) { alertAreasNeedRetry = true; return; }
+    if (earlier) {
+      alertAreaLayers.splice(alertAreaLayers.indexOf(earlier), 1);
+      alertAreaGroup.removeLayer(earlier.layer);
+    }
+    addAlertGeometryToMap({ type: 'GeometryCollection', geometries: parts }, p, hue, label, complete);
   }).catch(error => {
     if (seq !== alertAreaSeq) return;
     // Keep the banner usable and retry this supplementary map layer next tick.
@@ -6325,11 +6353,9 @@ async function refreshAlerts() {
     }
 
     // Preserve the user's banner/popup state when possible. An incomplete zone draw
-    // is the exception: retry only the map areas while leaving the banner untouched —
-    // but not while an area popup is open, since redrawing would close it under the
-    // user. The next tick retries.
+    // is the exception: retry only those map areas while leaving the banner untouched.
     if (alertsSignature(alerts) === lastAlertSignature) {
-      if (alertAreasNeedRetry && !activeAlertAreaOwner) renderAlertAreas(alerts);
+      if (alertAreasNeedRetry) renderAlertAreas(alerts);
       return;
     }
     showAlerts(alerts);

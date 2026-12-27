@@ -1833,6 +1833,7 @@ test('alert popup selection toggles, switches areas, and closes on click-away or
     eachLayer: visitor => visitor(nestedGeometryLayer)
   };
   const nestedAreaOwners = new WeakMap();
+  const trackedAreas = [];
   const geometryHarness = new Function(
     'L', 'alertAreaGroup', 'alertAreaLayers', 'alertAreaOwners',
     'alertAreaPopupHtml', 'escapeHtml', 'restackAlertAreaLayers',
@@ -1846,7 +1847,7 @@ test('alert popup selection toggles, switches areas, and closes on click-away or
   )(
     { geoJSON: () => logicalAlertLayer },
     { addLayer() {} },
-    [],
+    trackedAreas,
     nestedAreaOwners,
     () => '',
     value => value,
@@ -1865,6 +1866,11 @@ test('alert popup selection toggles, switches areas, and closes on click-away or
   assert.equal(geometryHarness.getActiveOwner(), logicalAlertLayer);
   firstAreaPath.handlers.popupclose();
   assert.equal(geometryHarness.getActiveOwner(), null);
+  // One Leaflet can draw but not label (an empty part) is kept track of all the same,
+  // or nothing would ever take it off the map again.
+  firstAreaPath.bindTooltip = () => { throw new Error('latlngs not passed'); };
+  assert.throws(() => geometryHarness.addAlertGeometryToMap({ type: 'MultiPolygon', coordinates: [] }, {}, 0, 'WATCH', false));
+  assert.deepEqual(trackedAreas.map(entry => entry.complete), [true, false], 'and whether an outline is missing');
 });
 
 test('watches rank below warnings even when the NWS rates them Extreme', () => {
@@ -2840,7 +2846,7 @@ test('only transient zone geometry failures are retried without resetting an unc
   const renderHarness = new Function('fetchZoneGeometry', 'addAlertGeometryToMap', `
     let alertAreaSeq = 0;
     let alertAreasNeedRetry = false;
-    function clearAlertAreas() { alertAreaSeq++; }
+    const alertAreaLayers = [];
     function alertHue() { return 0; }
     function shortAlertLabel() { return 'WATCH'; }
     function alertSubject() { return ''; }
@@ -2893,22 +2899,82 @@ test('only transient zone geometry failures are retried without resetting an unc
     async function fetchAlerts() { return alerts; }
     function alertsSignature() { return 'unchanged'; }
     function renderAlertAreas() { areaRenderCount++; }
-    let activeAlertAreaOwner = null;
     let shownAlerts = [];
     ${extractFunction('showAlerts')}
     let currentViewport = null;
     const document = { hidden: false };
     async ${extractFunction('refreshAlerts')}
-    return { refreshAlerts, areaRenderCount: () => areaRenderCount,
-             openPopup: () => { activeAlertAreaOwner = {}; } };
+    return { refreshAlerts, areaRenderCount: () => areaRenderCount };
   `)([{ id: 'watch-1' }]);
 
   await refreshHarness.refreshAlerts();
   assert.equal(refreshHarness.areaRenderCount(), 1);
-  // While the user has an area popup open, the retry waits (a redraw would close it).
-  refreshHarness.openPopup();
-  await refreshHarness.refreshAlerts();
-  assert.equal(refreshHarness.areaRenderCount(), 1);
+});
+
+test('alerts that arrive later leave the areas already drawn, and an open popup, alone', async () => {
+  const zones = new Map([['z/ok', { type: 'Polygon', coordinates: [] }], ['z/busy', undefined]]);
+  const kit = new Function('fetchZoneGeometry', `
+    let alertAreaSeq = 0, alertAreasNeedRetry = false, activeAlertAreaOwner = null, made = 0;
+    const alertAreaLayers = [];
+    // Like Leaflet: a layer taken off the map closes its popup.
+    const drop = layer => { if (activeAlertAreaOwner === layer) activeAlertAreaOwner = null; };
+    const alertAreaGroup = { removeLayer: drop, clearLayers: () => drop(activeAlertAreaOwner) };
+    const alertHue = () => 0, shortAlertLabel = () => '', alertSubject = () => '';
+    function addAlertGeometryToMap(geometry, props, hue, label, complete = true) {
+      alertAreaLayers.push({ layer: { n: ++made }, props, geometry, complete });
+    }
+    ${extractFunction('drawAlertArea')}
+    ${extractFunction('clearAlertAreas')}
+    ${extractFunction('renderAlertAreas')}
+    return { renderAlertAreas, clearAlertAreas, open: i => { activeAlertAreaOwner = alertAreaLayers[i].layer; },
+      openLayer: () => activeAlertAreaOwner?.n ?? null, needsRetry: () => alertAreasNeedRetry,
+      drawn: () => alertAreaLayers.map(entry => entry.props.id + '#' + entry.layer.n) };
+  `)(url => Promise.resolve(zones.get(url)));
+  const inline = id => ({ properties: { id }, geometry: { type: 'Polygon', coordinates: [] } });
+  const zoned = (id, ...affectedZones) => ({ properties: { id, affectedZones }, geometry: null });
+  const render = async features => {
+    kit.renderAlertAreas(features);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+
+  // The place's own alerts first, one open; then the whole state's list with them in it.
+  await render([inline('a'), zoned('b', 'z/ok')]);
+  assert.deepEqual(kit.drawn(), ['a#1', 'b#2']);
+  kit.open(1);
+  await render([inline('a'), zoned('b', 'z/ok'), inline('c')]);
+  assert.deepEqual(kit.drawn(), ['a#1', 'b#2', 'c#3'], 'only the new one is drawn');
+  assert.equal(kit.openLayer(), 2, 'its popup stays open');
+  // An alert that is over goes, with its popup.
+  await render([inline('a')]);
+  assert.deepEqual([kit.drawn(), kit.openLayer()], [['a#1'], null]);
+
+  // Outlines still loading when the next list arrives are drawn once, not twice.
+  kit.renderAlertAreas([inline('a'), zoned('b', 'z/ok')]);
+  await render([inline('a'), zoned('b', 'z/ok')]);
+  assert.deepEqual(kit.drawn(), ['a#1', 'b#4']);
+
+  // One drawn with an outline missing stays until it is drawn again…
+  await render([zoned('d', 'z/ok', 'z/busy')]);
+  assert.deepEqual([kit.drawn(), kit.needsRetry()], [['d#5'], true]);
+  kit.renderAlertAreas([zoned('d', 'z/ok', 'z/busy')]);
+  assert.deepEqual(kit.drawn(), ['d#5'], 'on the map while it is asked for again');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([kit.drawn(), kit.needsRetry()], [['d#6'], true]);
+  // …which waits while its popup is open…
+  kit.open(0);
+  zones.set('z/busy', zones.get('z/ok'));
+  await render([zoned('d', 'z/ok', 'z/busy'), inline('e')]);
+  assert.deepEqual([kit.drawn(), kit.openLayer(), kit.needsRetry()], [['d#6', 'e#7'], 6, true]);
+  // …until that is closed.
+  kit.open(1);
+  await render([zoned('d', 'z/ok', 'z/busy'), inline('e')]);
+  assert.deepEqual([kit.drawn(), kit.openLayer(), kit.needsRetry()], [['e#7', 'd#8'], 7, false]);
+
+  // A new search clears everything, and outlines still on their way are dropped.
+  kit.renderAlertAreas([inline('e'), zoned('f', 'z/ok')]);
+  kit.clearAlertAreas();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([kit.drawn(), kit.openLayer()], [[], null]);
 });
 
 test('a first alert load is dropped only when its area is replaced', async () => {
@@ -3001,7 +3067,7 @@ test('a feed outage drops alerts whose hazard has ended', async () => {
   const future = new Date(Date.now() + 3_600_000).toISOString();
   const harness = new Function('showAlerts', 'initial', `
     let currentLat = 1, currentLon = 2, lastAlertSignature = 'x';
-    let alertAreasNeedRetry = false, activeAlertAreaOwner = null;
+    let alertAreasNeedRetry = false;
     let shownAlerts = initial;
     const console = { error() {} };
     async function fetchAlerts() { return null; }   // feed unreachable
@@ -3034,7 +3100,6 @@ test('alert refresh commits its signature only after rendering succeeds', async 
     function renderAlertAreas() {}
     const console = { error() {} };
     let shownAlerts = [];
-    let activeAlertAreaOwner = null;
     ${extractFunction('isAlertUnexpired')}
     ${extractFunction('showAlerts')}
     let currentViewport = null;

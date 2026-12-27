@@ -10220,10 +10220,17 @@ function triggerPinSearch(lat, lng) {
    The button animates to a loading state while the position is being acquired.
    ───────────────────────────────────────────────────────────────────────────── */
 
+let locateGen  = 0;    // the search generation the location asked for belongs to
+let locateText = '';   // the search field's text when it was asked for
+
 fabLocate.addEventListener('click', () => {
   // Busy with a request already. (aria-disabled, not disabled: a disabled button
-  // drops keyboard focus to the start of the page.)
-  if (fabLocate.getAttribute('aria-disabled') === 'true') return;
+  // drops keyboard focus to the start of the page.) Pressed again after another
+  // search took over, that request's answer is wanted after all.
+  if (fabLocate.getAttribute('aria-disabled') === 'true') {
+    if (locateGen !== searchGeneration) startLocating();
+    return;
+  }
   if (!navigator.geolocation) {
     showToast('Geolocation is not supported by this browser.');
     return;
@@ -10235,14 +10242,19 @@ fabLocate.addEventListener('click', () => {
     return;
   }
 
-  // Allocate before the permission prompt; a search started while it is open wins.
-  const gen = ++searchGeneration;
+  /** The location is now the newest search: say so on the map. */
+  function startLocating() {
+    // Allocated before the permission prompt; a search started while it is open wins.
+    locateGen  = ++searchGeneration;
+    locateText = zipInput.value;
+    setStatus('loading', 'LOCATING…');
+    showOverlay('Requesting device location…');
+  }
+  startLocating();
 
   // Visual loading state on the FAB
   fabLocate.classList.add('locating');
   fabLocate.setAttribute('aria-disabled', 'true');
-  setStatus('loading', 'LOCATING…');
-  showOverlay('Requesting device location…');
 
   // The 15 s `timeout` below only starts once permission is granted. If the user
   // dismisses the permission prompt, some browsers never call back at all — so a
@@ -10258,7 +10270,7 @@ fabLocate.addEventListener('click', () => {
     return true;
   }
   const watchdog = setTimeout(() => {
-    if (!settle() || gen !== searchGeneration) return;
+    if (!settle() || locateGen !== searchGeneration) return;
     reportSearchError('No location received. Please try again.');
   }, 60_000);   // generous: the prompt itself may sit unanswered for a while
 
@@ -10269,7 +10281,7 @@ fabLocate.addEventListener('click', () => {
       // time on the permission prompt) is still the location they asked for — use
       // it unless a newer search has started meanwhile.
       settle();
-      if (gen !== searchGeneration) return;
+      if (locateGen !== searchGeneration) return;
       hideOverlay();
 
       const { latitude: lat, longitude: lng } = position.coords;
@@ -10278,13 +10290,16 @@ fabLocate.addEventListener('click', () => {
       // via triggerPinSearch) pans the map to the location itself. Rounded to 3
       // decimals (~110 m): plenty to find nearby stations, without writing the
       // exact GPS fix into the address bar, browser history and shared links.
+      const typed = zipInput.value;
       placeDragPin(+lat.toFixed(3), +lng.toFixed(3));
+      // An address being typed meanwhile isn't replaced by the coordinates.
+      if (document.activeElement === zipInput && typed !== locateText) zipInput.value = typed;
     },
 
     // ── Error ─────────────────────────────────────────────────────────────────
     err => {
       if (!settle()) return;
-      if (gen !== searchGeneration) return;
+      if (locateGen !== searchGeneration) return;
       const messages = {
         1: 'Location access denied. Please allow it in your browser settings.',
         2: 'Location unavailable. Check your device settings.',

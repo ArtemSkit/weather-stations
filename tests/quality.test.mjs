@@ -2656,15 +2656,18 @@ test('every search path allocates or receives a generation before awaiting', () 
     'every call site must pass its pre-allocated generation');
 
   const locateHandler = html.slice(html.indexOf("fabLocate.addEventListener('click'"));
-  assert.ok(locateHandler.indexOf('const gen = ++searchGeneration') <
-    locateHandler.indexOf('navigator.geolocation.getCurrentPosition'));
+  assert.match(locateHandler, /locateGen  = \+\+searchGeneration;[\s\S]*?startLocating\(\);[\s\S]*?navigator\.geolocation\.getCurrentPosition/);
+  // Pressed again while busy: a search made meanwhile no longer keeps its answer out.
+  assert.match(locateHandler, /=== 'true'\) \{\s*if \(locateGen !== searchGeneration\) startLocating\(\);\s*return;/);
+  // An address being typed when the answer comes in stays in the field.
+  assert.match(locateHandler, /document\.activeElement === zipInput && typed !== locateText\) zipInput\.value = typed;/);
   // Every outcome (success, error, or the watchdog for a prompt that never answers)
   // releases the button first, then honours a newer search.
   assert.match(locateHandler, /function settle\(\) \{[\s\S]*?fabLocate\.removeAttribute\('aria-disabled'\);/);
   // A late success is still used (unless superseded); a late error is not re-reported.
-  assert.match(locateHandler, /settle\(\);\s*if \(gen !== searchGeneration\) return;/);
-  assert.match(locateHandler, /err => \{\s*if \(!settle\(\)\) return;\s*if \(gen !== searchGeneration\) return;/);
-  assert.match(locateHandler, /const watchdog = setTimeout\(\(\) => \{\s*if \(!settle\(\) \|\| gen !== searchGeneration\) return;/);
+  assert.match(locateHandler, /settle\(\);\s*if \(locateGen !== searchGeneration\) return;/);
+  assert.match(locateHandler, /err => \{\s*if \(!settle\(\)\) return;\s*if \(locateGen !== searchGeneration\) return;/);
+  assert.match(locateHandler, /const watchdog = setTimeout\(\(\) => \{\s*if \(!settle\(\) \|\| locateGen !== searchGeneration\) return;/);
 });
 
 test('a station that never reports says so and is not polled; the old time is cleared', async () => {

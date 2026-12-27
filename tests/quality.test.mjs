@@ -5036,24 +5036,27 @@ test('sun times match the US Naval Observatory to within a minute', () => {
     const [H, M] = hhmm.split(':').map(Number);
     assert.ok(Math.abs(got - (H * 60 + M)) <= 1, `${what}: ${k.clockLabel(ms, offset)} vs ${hhmm}`);
   };
-  let s = k.sunTimes('2026-10-03', 39.74, -104.99);   // Denver, MDT
+  let s = k.sunTimes('2026-10-03', 39.74, -104.99, -360);   // Denver, MDT
   near(s.light.rise, -360, '06:31', 'first light'); near(s.sun.rise, -360, '06:58', 'sunrise');
   near(s.sun.set, -360, '18:39', 'sunset');          near(s.light.set, -360, '19:06', 'last light');
-  s = k.sunTimes('2026-03-08', 40.71, -74.01);       // New York, the day daylight saving starts
+  s = k.sunTimes('2026-03-08', 40.71, -74.01, -240);       // New York, the day daylight saving starts
   near(s.sun.rise, -240, '07:19', 'sunrise'); near(s.sun.set, -240, '18:55', 'sunset');
   near(s.light.set, -240, '19:23', 'last light');
   // Utqiaġvik, Alaska: midnight sun in June; in December the sun stays down,
   // with three hours of twilight around noon.
-  s = k.sunTimes('2026-06-21', 71.29, -156.79);
+  s = k.sunTimes('2026-06-21', 71.29, -156.79, -480);
   assert.equal(s.sun, 'up'); assert.equal(s.light, 'up');
-  s = k.sunTimes('2026-12-21', 71.29, -156.79);
+  s = k.sunTimes('2026-12-21', 71.29, -156.79, -540);
   assert.equal(s.sun, 'down');
   near(s.light.rise, -540, '11:56', 'twilight start'); near(s.light.set, -540, '14:55', 'twilight end');
-  // Next to the date line the times still belong to the date asked for (American Samoa, UTC−11).
-  s = k.sunTimes('2026-10-03', -14.28, -170.7);
-  assert.equal(new Date(s.sun.rise - 660 * 60_000).toISOString().slice(0, 10), '2026-10-03');
-  assert.equal(new Date(s.sun.set - 660 * 60_000).toISOString().slice(0, 10), '2026-10-03');
-  assert.equal(k.sunTimes('soon', 39, -105), null);
+  // Next to the date line the times still belong to the date asked for: American Samoa
+  // (UTC−11), and Attu — east of 180°, but on Alaska's side of the date line (UTC−9 in summer).
+  for (const [lat, lon, offset] of [[-14.28, -170.7, -660], [52.9, 173.2, -540]]) {
+    s = k.sunTimes('2026-10-03', lat, lon, offset);
+    assert.equal(new Date(s.sun.rise + offset * 60_000).toISOString().slice(0, 10), '2026-10-03');
+    assert.equal(new Date(s.sun.set + offset * 60_000).toISOString().slice(0, 10), '2026-10-03');
+  }
+  assert.equal(k.sunTimes('soon', 39, -105, -360), null);
   assert.equal(k.isoOffsetMinutes('2026-10-03T06:00:00-05:00'), -300);
   assert.equal(k.isoOffsetMinutes('2026-10-03T06:00:00+05:30'), 330);
   assert.equal(k.isoOffsetMinutes('2026-10-03T06:00:00Z'), 0);

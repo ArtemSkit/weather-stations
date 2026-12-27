@@ -8000,19 +8000,21 @@ function forecastHourLabel(hour) {
  * two in the far north, where the first or last day of the polar night can come
  * out a day off (a few minutes of sun on a day the Observatory gives none).
  * @param {string} dayKey - the place's own date, "2026-10-03"
+ * @param {number} offset - its clock's minutes from UTC on that date (-360)
  * @returns {{sun: (Object|string), light: (Object|string)}|null} each { rise, set }
  *          (ms since 1970), or 'up' (it never sinks that low that day) or 'down'
  *          (it never climbs that high: polar night, or no twilight)
  */
-function sunTimes(dayKey, lat, lon) {
+function sunTimes(dayKey, lat, lon, offset) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey || '');
   if (!m || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   const rad = Math.PI / 180, dayMs = 864e5;
   const j2000 = 10957.5;   // 2000-01-01 12:00 UTC, in days since 1970
   const lw = -lon * rad, phi = lat * rad;
-  // Days from J2000 to the place's mean noon on that date (its clock aside), so
-  // the solar noon found below always falls on that date, even near ±180°.
-  const days = Date.UTC(+m[1], +m[2] - 1, +m[3], 12) / dayMs - lon / 360 - j2000;
+  // Days from J2000 to noon on that date by the place's clock, so the solar noon found
+  // below falls on that date — also in the far western Aleutians, east of 180° but
+  // on Alaska's side of the date line.
+  const days = Date.UTC(+m[1], +m[2] - 1, +m[3], 12) / dayMs - offset / 1440 - j2000;
   const cycle = Math.round(days - lw / (2 * Math.PI));
   // (SunCalc adds 0.0009 day here too; that put every time ~1 min later than the
   // US Naval Observatory's. The sunrise equation proper uses it for the day count only.)
@@ -8206,8 +8208,8 @@ function forecastRowExtras(parts, extras, point) {
     eveningKey = dateAt(endMs - 12 * 3_600_000, offset);   // a night ends in the morning, ~12 h after dusk
     morningKey = dateAt(endMs, endOffset);
   }
-  const evening = when && offset != null && point && sunTimes(eveningKey, point.lat, point.lon);
-  const morning = evening && nightOnly ? sunTimes(morningKey, point.lat, point.lon) : evening;
+  const evening = when && offset != null && point && sunTimes(eveningKey, point.lat, point.lon, offset);
+  const morning = evening && nightOnly ? sunTimes(morningKey, point.lat, point.lon, endOffset) : evening;
   if (evening && morning) {
     // "7:24 AM" — and in the far north, where a summer sunset can come after
     // midnight, the day it falls on when that isn't `dayKey`.
@@ -8872,7 +8874,7 @@ function sunBands(t0, t1, point, startIso) {
   if (!point || !first || offset == null || !(t1 > t0)) return [];
   const shift = (key, days) => new Date(Date.parse(key + 'T00:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
   const midnight = key => Date.parse(key + 'T00:00:00Z') - offset * 60_000;
-  const sun = key => sunTimes(key, point.lat, point.lon);
+  const sun = key => sunTimes(key, point.lat, point.lon, offset);
   const bands = [];
   // From the evening before the first day (its night may still be on) to past the last.
   let key = shift(first.dayKey, -1), yesterday = sun(shift(key, -1));

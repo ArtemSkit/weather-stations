@@ -4152,7 +4152,9 @@ test('the weather now beside FORECAST: the nearest station that has it, kept cur
   assert.equal(nowWx.hidden, false, 'kept');
   assert.match(nowWx.innerHTML, /77°F/);
   now += 95 * 60_000;   // the kept reading turns two hours old
-  await k.loadNowWeather(['KDEN', 'KAPA', 'KBKF', 'KBJC'], null, true);
+  const looking = k.loadNowWeather(['KDEN', 'KAPA', 'KBKF', 'KBJC'], null, true);
+  assert.equal(nowWx.hidden, true, 'not shown as "now" even while it looks');
+  await looking;
   assert.equal(nowWx.hidden, true, 'too old to keep');
   now -= 95 * 60_000;
   Object.assign(answers, saved);

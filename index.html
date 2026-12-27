@@ -7542,8 +7542,9 @@ async function loadNowWeather(stationIds, first = null, refresh = false) {
   const seq = ++nowWxSeq;
   clearTimeout(nowWxTimer);
   const ids = stationIds.slice();
-  // A new place: the old reading goes at once (a refresh keeps it until the new one).
-  if (!refresh) { nowWx.hidden = true; nowWxShown = null; }
+  // A new place: the old reading goes at once. A refresh keeps it until the new one —
+  // unless it is too old to be "now" (the app was asleep for hours).
+  if (!refresh || (nowWxShown && Date.now() - nowWxShown.at >= NOW_WX_MAX_AGE_MS)) { nowWx.hidden = true; nowWxShown = null; }
   nowWxStations = ids;
   nowWxAskedAt = Date.now();
   let reading = null, tempOnly = null;

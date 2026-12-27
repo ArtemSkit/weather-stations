@@ -802,6 +802,13 @@ test('rain chance uses the hour in progress, not an hour that already ended', as
   assert.match(extractFunction('fetchForecastPoP'), /Number\.isFinite\(periodEnd\) \? periodEnd - Date\.now\(\) : FORECAST_TTL_MS/);
 });
 
+test('the iOS home-screen icon is a 180 px PNG (iOS takes no SVG there)', async () => {
+  const [, path] = html.match(/<link rel="apple-touch-icon" href="\.\/([^"]+\.png)">/);
+  const png = await readFile(new URL(path, root));
+  assert.equal(png.toString('latin1', 1, 4), 'PNG');
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [180, 180]);
+});
+
 test('shared coordinate links never use exponent notation', () => {
   let written = '';
   const push = vm.runInNewContext(`(() => { ${extractFunction('normalizeSearchText')} ${extractFunction('parseCoords')} ${extractFunction('pushQueryParam')} return pushQueryParam; })()`, {

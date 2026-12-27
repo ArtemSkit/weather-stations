@@ -63,7 +63,7 @@ version so the map shell has no runtime CDN dependency:
 | `index.html` | The entire app — markup, styles, and vanilla-JS logic |
 | `sw.js` | Service worker — offline caching and update delivery |
 | `manifest.json` | Web App Manifest — install metadata (name, icons, theme) |
-| `leaflet.js` / `leaflet.css` / `leaflet.js.map` / `images/` | Vendored Leaflet 1.9.4 runtime, styles, debug map, and referenced UI images |
+| `leaflet.js` / `leaflet.css` / `leaflet.js.map` / `images/` | Vendored Leaflet 1.9.4 runtime, styles, debug map, and referenced UI images (and `images/apple-touch-icon.png`, the app's iOS home-screen icon) |
 | [`LEAFLET-LICENSE.txt`](../LEAFLET-LICENSE.txt) | Leaflet's BSD 2-Clause license, shipped with online and offline copies |
 | `tests/quality.test.mjs` | Dependency-free regression and service-worker behavior checks |
 
@@ -429,7 +429,7 @@ weather-stations/
 ├── index.html                      (the whole app)
 │   ├── <head>
 │   │   ├── manifest link (added by script, skipped on file://) → manifest.json
-│   │   ├── inline SVG favicon + apple-touch-icon
+│   │   ├── inline SVG favicon, apple-touch-icon link → images/apple-touch-icon.png
 │   │   ├── Google Fonts                (Space Mono, Syne — CDN)
 │   │   └── Leaflet CSS                 (vendored)
 │   ├── <body>
@@ -478,7 +478,7 @@ weather-stations/
 ├── manifest.json                   (Web App Manifest — install metadata)
 ├── leaflet.js / leaflet.css        (pinned Leaflet 1.9.4 code and styles)
 ├── leaflet.js.map                  (Leaflet debugging source map)
-├── images/                         (Leaflet layer/default-marker images)
+├── images/                         (Leaflet layer/default-marker images, the iOS home-screen icon)
 ├── tests/quality.test.mjs          (dependency-free regression checks)
 ├── docs/                           (this guide, and the README's screenshots)
 └── LEAFLET-LICENSE.txt             (Leaflet license)

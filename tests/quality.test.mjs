@@ -1287,11 +1287,74 @@ test('station panel shows what weather.gov would: rounding, calm, clear, feels-l
   assert.match(elements['update-time'].textContent, /2 days old/);
 });
 
+/** What finds the subject of a "…Statement" (alertSubject and the helpers it needs). */
+const alertSubjectSource = [html.match(/const LITTLE_WORDS = .*;/)[0],
+  ...['unwrapAlertText', 'clipWords', 'calmCapitals', 'typeNamesHazard', 'alertSubject'].map(extractFunction)].join('\n');
+
+test('a weather statement says what it is about', () => {
+  const { alertSubject, shortAlertLabel } = vm.runInNewContext(`(() => { ${alertSubjectSource}
+    ${html.match(/const ALERT_SHORT_LABELS = \{[\s\S]*?\n\};/)[0]}
+    ${extractFunction('shortAlertLabel')} return { alertSubject, shortAlertLabel }; })()`);
+  const about = (description, headline, event = 'Special Weather Statement') =>
+    alertSubject({ event, description, headline: event + ' issued December 26 at 7:57PM by NWS',
+                   parameters: headline ? { NWSheadline: [].concat(headline) } : {} });
+  // The forecaster's headline: the hazard (its places and end time are shown anyway), out of capitals.
+  assert.equal(about('Text.', 'A STRONG THUNDERSTORM WILL IMPACT DENVER...ADAMS AND WELD COUNTIES UNTIL 615 PM MST'), 'Strong Thunderstorm');
+  assert.equal(about('Text.', 'AN AREA OF HEAVY SNOW WILL AFFECT THE FOOTHILLS'), 'Area of Heavy Snow');
+  assert.equal(about('Text.', 'A FEW ICY SPOTS POSSIBLE UNTIL 9 AM MST'), 'A Few Icy Spots Possible until 9 AM MST');
+  assert.equal(about('Text.', 'Snow showers with wind gusts to 40 mph this morning'), 'Snow showers with wind gusts to 40 mph this morning');
+  // No headline: the text's first sentence, over its wrapped lines (not cut at "St." or "a.m.").
+  assert.equal(about('Patchy dense fog and freezing fog will affect portions of the\nvalley through the evening hours. Slow down.'), 'Patchy dense fog and freezing fog');
+  assert.equal(about('Slick roads near St. Paul until 9 a.m. today. Slow down.'), 'Slick roads near St. Paul until 9 a.m. today');
+  // Lines that only repeat the type and its times say nothing: the next ones are used.
+  assert.equal(about('* WHAT...Life-threatening rip currents.\n\n* WHERE...The coast.', 'HIGH RIP CURRENT RISK REMAINS IN EFFECT THROUGH MONDAY', 'Rip Current Statement'), 'Life-threatening rip currents');
+  assert.equal(about('...MINOR COASTAL FLOODING DURING HIGH\nTIDE...\n...HIGH SURF ADVISORY FOR NORTH SHORES...\n\nTides run high.',
+    'HIGH SURF ADVISORY IN EFFECT UNTIL 6 PM... ...COASTAL FLOOD STATEMENT IN EFFECT UNTIL 2 AM', 'Coastal Flood Statement'), 'Minor Coastal Flooding During High Tide');
+  // One text for several products: this one's part.
+  assert.equal(about('* WHAT...For the High Surf Advisory, large breaking waves of 9 to\n12 ft. For the Coastal Flood Statement, isolated minor coastal\nflooding.', '', 'Coastal Flood Statement'), 'Isolated minor coastal flooding');
+  assert.equal(about('A Marine Weather Statement has been issued for the following areas...\nCoastal waters...\n\n* At 106 AM PST, Doppler radar indicated a strong thunderstorm,\ncapable of producing winds to 30 knots.', '', 'Marine Weather Statement'), 'Strong thunderstorm');
+  // Another product's news in the same headline is not its subject (a real one).
+  assert.equal(about('* WHAT...Dangerous rip currents and breaking waves expected.', ['COASTAL FLOOD ADVISORY WILL EXPIRE AT NOON PST TODAY... ...BEACH HAZARDS STATEMENT IN EFFECT THROUGH LATE TONIGHT'],
+    'Beach Hazards Statement'), 'Dangerous rip currents and breaking waves expected');
+  // Every hazard the "* WHAT" line names, not only its first sentence's (a real one).
+  assert.equal(about('* WHAT...Minor coastal flooding possible. Dangerous rip currents\nand breaking waves due to elevated surf expected.\n\n* WHERE...Beaches.', '', 'Beach Hazards Statement'),
+    'Minor coastal flooding possible. Dangerous rip currents and breaking waves due to elevated surf expected');
+  // …without the part about a product in effect, when it has one.
+  assert.equal(about('* WHAT...Large breaking waves. The High Surf Warning remains in effect.', '', 'Beach Hazards Statement'), 'Large breaking waves');
+  // A headline closed with two dots ends there all the same.
+  assert.equal(about('...MINOR COASTAL FLOODING DURING HIGH TIDE.. ...HIGH SURF WARNING FOR NORTH SHORES...\n\nTides run high.', '', 'Coastal Flood Statement'), 'Minor Coastal Flooding During High Tide');
+  // Only a "…Statement" needs one: other types say what they are, and their text may
+  // open with a formality ("The following message is transmitted at the request of…").
+  for (const event of ['Civil Emergency Message', 'Evacuation Immediate', 'Air Quality Alert', 'Hydrologic Outlook']) {
+    assert.equal(about('The following message is transmitted at the request of the county.', '', event), '', event);
+  }
+  // Long ones end at a telling word; the chip on the map is shorter still.
+  const long = about('Text.', 'POTENTIAL WINTER TRAVEL HAZARD FOR THE MOUNTAINS AND THE FOOTHILLS AS WELL AS THE PLAINS NORTH AND EAST OF THE CITY LATE THIS EVENING');
+  assert.ok(long.length <= 111 && long.endsWith('…'), long);
+  assert.equal(shortAlertLabel('Special Weather Statement', long), 'POTENTIAL WINTER TRAVEL…');
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Line of Strong Thunderstorms'), 'STRONG THUNDERSTORMS');
+  assert.equal(shortAlertLabel('Marine Weather Statement', 'Strong Thunderstorm over the Waters'), 'STRONG THUNDERSTORM…', 'never ends at a little word');
+  assert.equal(shortAlertLabel('Special Weather Statement'), 'WX STATEMENT', 'until its subject is known');
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Areas of dense fog have been reported'), 'DENSE FOG…');
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Thunderstorms no longer expected this evening'), 'THUNDERSTORMS NO LONGER…', 'keeps its "no"');
+  assert.equal(shortAlertLabel('Marine Weather Statement', 'Showers and thunderstorms over the harbor'), 'SHOWERS AND THUNDERSTORMS…');
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Showers and thunderstorms will bring gusty winds'), 'SHOWERS AND THUNDERSTORMS…', 'never only the showers');
+  // These names say it better than the start of a sentence would ("INCREASED RISK…").
+  assert.equal(shortAlertLabel('Rip Current Statement', 'Life-threatening rip currents'), 'RIP CURRENT STATEMENT');
+  assert.equal(shortAlertLabel('Beach Hazards Statement', 'Increased risk for sneaker waves'), 'BEACH HAZARDS');
+  // A type that names its hazard needs no subject; no text at all gives none (and no crash).
+  assert.equal(about('A strong storm is near.', 'FLOOD WATCH IN EFFECT', 'Flood Watch'), '');
+  assert.equal(about(null), '');
+  assert.equal(alertSubject(undefined), '');
+  assert.equal(alertSubject({ event: 'Special Weather Statement', parameters: null, description: '...' }), '');
+});
+
 test('alert times never invent an end and show a future start', () => {
   const helpers = `
     ${escapeHtmlSource}
     ${extractFunction('formatWhen')}
-    ${extractFunction('alertEndText')}`;
+    ${extractFunction('alertEndText')}
+    ${alertSubjectSource}`;
   const popup = vm.runInNewContext(`(() => { ${helpers} ${extractFunction('alertAreaPopupHtml')} return alertAreaPopupHtml; })()`, { Date });
   // A flood warning "until further notice": ends null, expires = next update.
   const flood = { event: 'Flood Warning', onset: '2026-10-01T08:00:00-05:00', ends: null,
@@ -1305,6 +1368,10 @@ test('alert times never invent an end and show a future start', () => {
   const statement = popup({ ...flood, event: 'Special Weather Statement' }, 'red');
   assert.doesNotMatch(statement, /further notice|until/);
   assert.ok(statement.includes(whenIn(flood.expires)));
+  // …and says what it is about right under its name (escaped: it comes from the feed).
+  const about = popup({ ...flood, event: 'Special Weather Statement', description: 'Patchy <b>dense fog</b> will affect the valley.' }, 'red');
+  assert.match(about, /Special Weather Statement<\/span>\s*<div class="wx-alert-pop-about">Patchy &lt;b&gt;dense fog&lt;\/b&gt;<\/div>/);
+  assert.doesNotMatch(popup({ ...flood, description: 'The river is rising.' }, 'red'), /wx-alert-pop-about/);
 
   // Run the real banner: a warning starting tomorrow with no set end.
   const banner = { className: '', innerHTML: '', scrollTop: 0, scrollHeight: 0, clientHeight: 0,
@@ -1319,7 +1386,6 @@ test('alert times never invent an end and show a future start', () => {
   };
   const render = vm.runInNewContext(`(() => {
     ${helpers}
-    ${extractFunction('unwrapAlertText')}
     ${extractFunction('alertClass')}
     ${extractFunction('compareAlertDanger')}
     ${extractFunction('sortAlerts')}
@@ -1327,6 +1393,8 @@ test('alert times never invent an end and show a future start', () => {
     ${extractFunction('alertPlacesText')}
     ${extractFunction('alertId')}
     ${extractFunction('alertAreaDesc')}
+    ${extractFunction('alertAbout')}
+    ${extractFunction('alertAboutHtml')}
     ${extractFunction('alertRecordPending')}
     ${extractFunction('alertSwatchHtml')}
     ${extractFunction('alertCardHtml')}
@@ -1378,12 +1446,41 @@ test('alert times never invent an end and show a future start', () => {
   // A record that loaded without any text is done: it says so, never "Loading…".
   bannerCtx.alertRecordWanted.clear();
   bannerCtx.alertRecordFailedAt.clear();
-  bannerCtx.alertRecordCache.set('b', { headline: '', detail: '', areaDesc: 'Travis' });
+  bannerCtx.alertRecordCache.set('b', { headline: '', detail: '', areaDesc: 'Denver' });
   render([{ id: 'b', properties: { event: 'Flood Warning', ends: tomorrow,
     detailsUrl: 'https://api.weather.gov/alerts/urn:oid:x' } }], true);
   assert.match(banner.innerHTML, /<p class="alert-desc">No further details were published for this alert\.<\/p>/);
   assert.doesNotMatch(banner.innerHTML, /data-details-url|Loading the full NWS text/);
   bannerCtx.alertRecordCache.delete('b');
+
+  // A "…Statement" says what it is about: in the summary line and on its card…
+  const sps = (id, hazard) => ({ id, properties: { id, event: 'Special Weather Statement', expires: tomorrow, areaDesc: 'Boulder',
+    parameters: { NWSheadline: [hazard + ' WILL IMPACT BOULDER COUNTY UNTIL 6 PM MST'] } } });
+  bannerCtx.alertBannerCollapsed = false;
+  render([sps('s1', 'A STRONG THUNDERSTORM')]);
+  assert.match(banner.innerHTML, /1 alert · Strong Thunderstorm<\/span>/);
+  assert.match(banner.innerHTML, /<span class="alert-event">Special Weather Statement<\/span><span class="alert-about">Strong Thunderstorm<\/span>/);
+  // …a group names the first few subjects (each once)…
+  render([sps('s1', 'A STRONG THUNDERSTORM'), sps('s2', 'A SNOW SQUALL'), sps('s3', 'A SNOW SQUALL')]);
+  assert.match(banner.innerHTML, /3 alerts<\/span><\/span><\/span><span class="alert-about">Strong Thunderstorm · Snow Squall<\/span>/);
+  // …briefly…
+  render([sps('s1', 'A STRONG THUNDERSTORM'), sps('s2', 'VERY DENSE FREEZING FOG WITH BLACK ICE ON BRIDGES AND UNTREATED COUNTY ROADS')]);
+  assert.match(banner.innerHTML, /<span class="alert-about">Strong Thunderstorm · Very Dense Freezing Fog with Black Ice on Bridges…<\/span>/);
+  // …and a live one takes it from its NWS record, once that is loaded.
+  const live = { id: 's4', properties: { event: 'Special Weather Statement', expires: tomorrow, detailsUrl: 'https://api.weather.gov/alerts/s4' } };
+  render([live], true);
+  assert.match(banner.innerHTML, /1 alert in view · Special Weather Statement<\/span>/);
+  assert.doesNotMatch(banner.innerHTML, /alert-about/);
+  bannerCtx.alertRecordCache.set('s4', { headline: '', detail: 'Text', areaDesc: 'Boulder', subject: 'Snow Squall' });
+  render([live], true);
+  assert.match(banner.innerHTML, /1 alert in view · Snow Squall<\/span>/);
+  assert.match(banner.innerHTML, /<span class="alert-about">Snow Squall<\/span>/);
+  // (It comes from the feed: never as HTML.)
+  bannerCtx.alertRecordCache.set('s4', { headline: '', detail: 'Text', areaDesc: 'Boulder', subject: '<img src=x>' });
+  render([live], true);
+  assert.match(banner.innerHTML, /<span class="alert-about">&lt;img src=x&gt;<\/span>/);
+  assert.doesNotMatch(banner.innerHTML, /<img/);
+  bannerCtx.alertRecordCache.delete('s4');
 
   // Where each alert applies is on its header; same-type alerts fold into one
   // group row (count, shared time, their places) that opens to their cards, each
@@ -2661,6 +2758,7 @@ test('only transient zone geometry failures are retried without resetting an unc
     function clearAlertAreas() { alertAreaSeq++; }
     function alertHue() { return 0; }
     function shortAlertLabel() { return 'WATCH'; }
+    function alertSubject() { return ''; }
     ${extractFunction('drawAlertArea')}
     ${extractFunction('renderAlertAreas')}
     return {

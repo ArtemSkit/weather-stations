@@ -523,6 +523,8 @@
     background: transparent; border: none;
   }
   .alert-event   { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 0.9rem; }
+  /* What a "…Statement" is about ("Strong Thunderstorm"), under its name (see alertSubject). */
+  .alert-about   { flex-basis: 100%; font-size: 0.88rem; font-weight: 600; line-height: 1.35; color: var(--text); }
   .alert-expires { font-family: 'Space Mono', monospace; font-size: 0.75rem; color: var(--text-muted); }
   /* Each part ("from …", "until …") stays whole; a narrow card breaks between them. */
   .alert-when    { white-space: nowrap; }
@@ -684,6 +686,7 @@
     font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1rem;
     letter-spacing: 0.04em; display: block; margin-bottom: 4px;
   }
+  .wx-alert-pop-about { font-size: 0.95rem; font-weight: 600; color: var(--text); line-height: 1.4; margin-bottom: 6px; }
   .wx-alert-pop-meta {
     font-size: 0.85rem; color: var(--text-muted); text-transform: uppercase;
     letter-spacing: 0.08em; margin-bottom: 6px;
@@ -5140,6 +5143,86 @@ function unwrapAlertText(text) {
     .join('\n\n');
 }
 
+/* Little words: lower-case inside a title, and never the last word before a "…" (not
+   "no": "Thunderstorms no…" and "Thunderstorms…" say different things). */
+const LITTLE_WORDS = 'a|an|and|are|as|at|be|by|for|from|in|into|is|may|near|of|off|on|or|out|over|the|through|to|until|up|will|with';
+
+/** Shorten text to at most `max` characters, at the end of a telling word (plus a "…" at the cut). */
+function clipWords(text, max) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max + 1).replace(/\s+\S*$/, '');   // (the last word may be cut in two)
+  return cut.replace(new RegExp(`(?:\\s(?:${LITTLE_WORDS}))+$`, 'i'), '').replace(/[\s,;.:-]+$/, '') + '…';
+}
+
+/** NWS headlines come in capitals: "A LINE OF SHOWERS" → "A Line of Showers" (AM, EST, SC… stay). */
+function calmCapitals(text) {
+  if (text !== text.toUpperCase()) return text;   // already in normal type
+  const little = new RegExp(`^(?:mph|no|${LITTLE_WORDS})$`);
+  return text.toLowerCase().replace(/[a-z][a-z\x27]*/g, (word, at) =>   // (\x27: an apostrophe)
+    at > 0 && little.test(word) ? word
+      : (word.length === 2 && !little.test(word)) || /^(?:nws|usa|(?:[ceamph]|ak|ch)[sd]t)$/.test(word) ? word.toUpperCase()
+      : word[0].toUpperCase() + word.slice(1));
+}
+
+/**
+ * Whether an alert's type says what it is ("Flood Watch", "Civil Emergency Message",
+ * "Air Quality Alert"). Only a "…Statement" leaves that to its text.
+ */
+function typeNamesHazard(event) {
+  return !/statement$/i.test(String(event || '').trim());
+}
+
+/**
+ * What an alert is about, in a few words ("Strong Thunderstorm", "Patchy dense
+ * fog"), when its type doesn't say: a "Special Weather Statement" can be about
+ * anything from black ice to a landslide risk, and its `headline` only repeats
+ * the type and who issued it. The first of these that says something:
+ *   1. the forecaster's own headline (NWSheadline; several come joined by "... ...");
+ *   2. a "...HEADLINE..." at the start of the text;
+ *   3. what the radar "indicated" (marine statements);
+ *   4. the "* WHAT..." line — its part on this product when it covers several
+ *      ("For the High Surf Advisory, … For the Coastal Flood Statement, …");
+ *   5. the text's sentences.
+ * In "… will impact Denver until 6 PM" only the hazard is kept: the alert shows its
+ * places and times itself.
+ * @param {Object} props - alert `properties` from the NWS API
+ * @returns {string} plain text; '' when the type says it, or nothing does
+ */
+function alertSubject(props) {
+  const event = String(props?.event || '').trim();
+  if (typeNamesHazard(event)) return '';
+  const paragraphs = unwrapAlertText(props?.description).split('\n\n');
+  // A sentence ends at a stop after three letters or digits (so not at "St." or "a.m.").
+  const sentences = text => String(text || '').match(/.+?(?:[a-z0-9)%]{3}[.!?](?=\s|$)|$)/gi) || [];
+  const kind = event.replace(/ statement$/i, '').toLowerCase();   // "coastal flood"
+  const what = (paragraphs.find(text => /^\* WHAT\.\.\./i.test(text)) || '').slice('* WHAT...'.length);
+  const own = what.split(/(?=\bFor the )/).find(part =>
+    /^For the /.test(part) && part.split(',')[0].toLowerCase().includes(kind));
+  const candidates = [
+    ...[].concat(props?.parameters?.NWSheadline || []).flatMap(text => String(text).split(/\.{3}\s*\.{3}/)),
+    ...paragraphs.filter(text => text.startsWith('...'))
+      .flatMap(text => [...text.matchAll(/\.{3}(\S.*?)\.{2,3}(?=\s|$)/g)].map(match => match[1])),
+    paragraphs.join('\n').match(/\bindicated (?:an? )*([^,.]+)/)?.[1],
+    // (Whole: "Minor coastal flooding possible. Dangerous rip currents…" is about both.)
+    own?.replace(/^[^,]*,/, ''),
+    what,
+    ...sentences(what),
+    ...paragraphs.filter(text => !text.startsWith('*')).flatMap(sentences)
+  ];
+  for (const candidate of candidates) {
+    let subject = String(candidate || '').replace(/^[\s.*-]+|[\s.*]+$/g, '');
+    // "… REMAINS IN EFFECT UNTIL 4 AM", "… has been issued for": the type again, not its
+    // subject — or another product's news ("COASTAL FLOOD ADVISORY WILL EXPIRE AT NOON").
+    if (!subject || /\bin effect\b|\b(?:issued|expir\w+|cancell?ed)\b|\bareas affected\b|\b(?:warning|watch|advisory|statement)\b/i.test(subject)) continue;
+    // "A STRONG THUNDERSTORM WILL IMPACT … UNTIL 6 PM": the hazard is what comes first.
+    const hazard = subject.match(/^(.{3,}?),?\s(?:(?:will|may|could|to)\s(?:impact|affect)|impacting|affecting)\b/i)?.[1];
+    if (hazard && !/\b(?:will|may|could|is|are)\b/i.test(hazard)) subject = hazard;
+    subject = calmCapitals(subject.replace(/^(?:an?|the)\s+(?!few\b|couple\b)/i, ''));
+    return clipWords(subject[0].toUpperCase() + subject.slice(1), 110);
+  }
+  return '';
+}
+
 /* The banner opens expanded until the user collapses it; from then on it stays
    collapsed through refreshes, new searches and reloads (no list springing open
    at every pin drop) until they expand it again. */
@@ -5168,12 +5251,13 @@ function renderAlertBanner(features, inView = false) {
   const topClass = alertClass(top);
   const plural   = sorted.length === 1 ? '' : 's';
 
-  // Collapsible summary chip: alert count + the single most severe event name.
+  // Collapsible summary chip: alert count + the single most severe event's name —
+  // or what it is about, for a "…Statement" (whose name says little).
   const summary = `
     <button class="alert-summary alert-${topClass}" type="button"
             data-role="toggle" aria-expanded="${!alertBannerCollapsed}">
       <span class="alert-summary-icon" aria-hidden="true">⚠️</span>
-      <span class="alert-summary-text">${sorted.length} alert${plural}${inView ? ' in view' : ''} · ${escapeHtml(top.event || 'Weather alert')}</span>
+      <span class="alert-summary-text">${sorted.length} alert${plural}${inView ? ' in view' : ''} · ${escapeHtml(alertAbout(sorted[0]) || top.event || 'Weather alert')}</span>
       <span class="alert-summary-caret" aria-hidden="true">▾</span>
     </button>`;
 
@@ -5215,6 +5299,7 @@ function alertWhenHtml(p) {
 /**
  * The first few places an alert (or a group) covers, for its header line:
  * "Pima · Pinal · Maricopa +5 more". NWS lists them in `areaDesc`, "; "-separated.
+ * (Also used for the subjects of a group of statements.)
  * @param {string[]} areaDescs
  * @returns {string} plain text ('' when none are known)
  */
@@ -5236,6 +5321,16 @@ function alertAreaDesc(f) {
   return f.properties?.areaDesc || alertRecordCache.get(alertId(f))?.areaDesc || '';
 }
 
+/** What an alert is about (see alertSubject): from the feed, or from its NWS record once loaded. */
+function alertAbout(f) {
+  return alertSubject(f.properties) || alertRecordCache.get(alertId(f))?.subject || '';
+}
+
+/** Its line on a card or a group: what it is about, when known and not said by the type. */
+function alertAboutHtml(text) {
+  return text ? '<span class="alert-about">' + escapeHtml(text) + '</span>' : '';
+}
+
 /**
  * With live alerts on, a swatch of the alert's colour on the map (and in its key):
  * the banner ranks alerts by severity (red, orange, yellow), the map uses the
@@ -5247,7 +5342,7 @@ function alertSwatchHtml(event) {
     ? '<span class="alert-swatch" aria-hidden="true" style="background:' + liveAlertColor(event) + '"></span>' : '';
 }
 
-/** One alert's card: header (event, times, places) and the body it opens to. */
+/** One alert's card: header (event, subject, times, places) and the body it opens to. */
 function alertCardHtml(f) {
   const p   = f.properties || {};
   const id  = alertId(f);
@@ -5272,6 +5367,7 @@ function alertCardHtml(f) {
   return '<div class="alert-card alert-' + cls + (open ? ' open' : '') + '" data-alert-id="' + escapeHtml(id) + '">' +
       '<button class="alert-card-head" type="button" data-role="card" aria-expanded="' + open + '">' +
         '<span class="alert-event">' + alertSwatchHtml(p.event) + escapeHtml(p.event || 'Weather alert') + '</span>' +
+        alertAboutHtml(alertAbout(f)) +
         '<span class="alert-expires">' + alertWhenHtml(p) + '</span>' +
         (places ? '<span class="alert-places">' + escapeHtml(places) + '</span>'
                 : (alertRecordPending(id) ? '<span class="alert-places">Finding the places…</span>' : '')) +
@@ -5287,7 +5383,7 @@ function alertCardHtml(f) {
     '</div>';
 }
 
-/** A group of same-type alerts: one row with the count and places, opening to their cards. */
+/** A group of same-type alerts: one row with the count, subjects and places, opening to their cards. */
 function alertGroupHtml(event, members) {
   const cls   = alertClass(members[0].properties || {});
   const open  = openAlertGroups.has(event);
@@ -5304,6 +5400,8 @@ function alertGroupHtml(event, members) {
         '<span class="alert-group-title"><span class="alert-event">' + alertSwatchHtml(event) + escapeHtml(event) + '</span>' +
         '<span class="alert-group-count"><span aria-hidden="true">×' + members.length + '</span>' +
         '<span class="sr-only">' + members.length + ' alerts</span></span></span>' +
+        // Statements of one type can each be about something else: name the first few, briefly.
+        alertAboutHtml(alertPlacesText(members.map(f => clipWords(alertAbout(f), 60)))) +
         '<span class="alert-expires">' + when + '</span>' +
         placesHtml +
       '</button>' +
@@ -5416,9 +5514,10 @@ alertBanner.addEventListener('click', e => {
     updateAlertScrollHint();
   } else if (role === 'zoom') {
     const card = control.closest('.alert-card');
-    // Its name for the highlight: the alert type and (once known) its places.
+    // Its name for the highlight: the alert type (or, for a statement, what it is
+    // about) and (once known) its places.
     const places = card.querySelector('.alert-places')?.textContent || '';
-    const event = card.querySelector('.alert-event')?.textContent || '';
+    const event = (card.querySelector('.alert-about') || card.querySelector('.alert-event'))?.textContent || '';
     zoomToAlert(card.dataset.alertId, places && !places.startsWith('Finding') ? event + ' · ' + places : event);
   }
 });
@@ -5838,12 +5937,27 @@ const ALERT_SHORT_LABELS = {
   'hurricane watch': 'HURRICANE WATCH',  'tropical storm warning': 'TROPICAL STORM',
   'storm surge warning': 'STORM SURGE',  'red flag warning': 'FIRE WEATHER',
   'dense fog advisory': 'DENSE FOG',     'special weather statement': 'WX STATEMENT',
-  'extreme cold warning': 'EXTREME COLD',
+  'extreme cold warning': 'EXTREME COLD','beach hazards statement': 'BEACH HAZARDS',
+  'coastal flood statement': 'COASTAL FLOOD', 'lakeshore flood statement': 'LAKESHORE FLOOD',
+  'civil emergency message': 'CIVIL EMERGENCY',
 };
 
-/** Map a full NWS event name to a short label (falls back to a trimmed upper-case event). */
-function shortAlertLabel(event) {
+/**
+ * Map a full NWS event name to a short label (falls back to a trimmed upper-case event).
+ * A "…Weather Statement" is labelled with what it is about once that is known (see
+ * alertSubject): "STRONG THUNDERSTORM", not "WX STATEMENT". (A "Rip Current Statement"
+ * says it best itself.)
+ */
+function shortAlertLabel(event, subject = '') {
   const e   = (event || 'Alert').trim();
+  if (subject && /weather statement$/i.test(e)) {
+    // Short enough for a phone ("SHOWERS AND THUNDERSTORMS…" just fits): only what it is
+    // about, without what that is doing ("Areas of dense fog have been reported" →
+    // "DENSE FOG…").
+    const topic = subject.replace(/^(?:line|area|band|cluster|pocket)s? of /i, '')
+      .replace(/^(.{3,}?)\s(?:is|are|has|have|will|may|can|could)\s.*/i, '$1…');
+    return clipWords(topic.toUpperCase(), 26);
+  }
   const hit = ALERT_SHORT_LABELS[e.toLowerCase()];
   if (hit) return hit;
   const up = e.toUpperCase();
@@ -5873,6 +5987,9 @@ function formatWhen(ts) {
 /** Build the rich popup HTML shown when an alert area is clicked or tapped. */
 function alertAreaPopupHtml(props, color) {
   const event = escapeHtml(props.event || 'Weather alert');
+  // A statement's name doesn't say what it is about: that comes right under it.
+  const subject = alertSubject(props);
+  const about = subject ? `<div class="wx-alert-pop-about">${escapeHtml(subject)}</div>` : '';
   // Severity / urgency / certainty give a quick read on how serious + imminent it is.
   const meta  = [props.severity, props.urgency, props.certainty]
     .filter(v => v && v !== 'Unknown').map(escapeHtml).join(' · ');
@@ -5884,6 +6001,7 @@ function alertAreaPopupHtml(props, color) {
   const area  = props.areaDesc ? `<div class="wx-alert-pop-area">${escapeHtml(props.areaDesc)}</div>` : '';
   return `
     <span class="wx-alert-pop-event" style="color:${color}">${event}</span>
+    ${about}
     ${meta ? `<div class="wx-alert-pop-meta">${meta}</div>` : ''}
     <div class="wx-alert-pop-when">In effect:<br><b>${start}</b> &rarr; <b>${end}</b></div>
     ${head}${area}`;
@@ -6052,7 +6170,7 @@ function drawAlertArea(f, seq) {
   const p     = f.properties || {};
   // Hash the stable alert id (fall back to event) so colours persist across refreshes.
   const hue   = alertHue(f.id || p.id || p.event);
-  const label = shortAlertLabel(p.event);
+  const label = shortAlertLabel(p.event, alertSubject(p));
 
   if (f.geometry) {
     addAlertGeometryToMap(f.geometry, p, hue, label);   // storm-based: inline polygon

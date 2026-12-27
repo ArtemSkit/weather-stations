@@ -9626,7 +9626,7 @@ forecastDialog.addEventListener('close', () => {
    Supported parameters:
      ?lat=…&long=…  → coordinate search
      ?zip=…         → ZIP code search
-     ?addr=…        → address search
+     ?addr=…&lat=…&long=…  → address search (and the spot it was found at)
      ?station=…     → direct station lookup
    ───────────────────────────────────────────────────────────────────────────── */
 
@@ -9637,19 +9637,20 @@ forecastDialog.addEventListener('close', () => {
  *
  * @param {'coords'|'zip'|'address'} type  - Input type from detectInputType() (never 'badzip')
  * @param {string}                   raw   - Raw search string
+ * @param {{lat: number, lon: number}} place - where it was found
  */
-function pushQueryParam(type, raw) {
+function pushQueryParam(type, raw, { lat, lon }) {
   const params = new URLSearchParams();
-  if (type === 'coords') {
-    const { lat, lon } = parseCoords(raw);
+  if (type === 'zip') {
+    params.set('zip',  normalizeSearchText(raw));
+  } else {
+    // An address goes with the spot it was found at: many towns share a street name,
+    // and looked up again from another part of the map it could be another town's.
+    if (type === 'address') params.set('addr', raw.trim());
     // 6 decimals (~0.1 m) via Number(): String(1e-7) would write "1e-7", which the
     // ?lat/?long link reader rejects as invalid coordinates.
     params.set('lat',  String(Number(lat.toFixed(6))));
     params.set('long', String(Number(lon.toFixed(6))));
-  } else if (type === 'zip') {
-    params.set('zip',  normalizeSearchText(raw));
-  } else {
-    params.set('addr', raw.trim());
   }
   window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
 }
@@ -9666,8 +9667,8 @@ function pushQueryParam(type, raw) {
  * Called when the FIND button is clicked, Enter is pressed in the input, or an
  * address suggestion is picked.
  *
- * @param {{lat: number, lon: number}} [knownPlace] - Where a picked suggestion
- *        lies, so its address needn't be looked up again
+ * @param {{lat: number, lon: number}} [knownPlace] - Where a picked suggestion (or a
+ *        shared link's address) lies, so it needn't be looked up again
  */
 async function doSearch(knownPlace) {
   // The search is under way: a suggestion list still open (or still loading) is stale.
@@ -9710,8 +9711,8 @@ async function doSearch(knownPlace) {
       throw new Error('Not a valid ZIP code or coordinates — e.g. 80202 or 39.74, -104.99');
 
     } else if (knownPlace) {
-      // A picked suggestion: already located, so straight to its stations (with
-      // the same loading overlay as every other search).
+      // A picked suggestion or a shared link: already located, so straight to its
+      // stations (with the same loading overlay as every other search).
       setStatus('loading', 'LOCATING…');
       showOverlay('Fetching weather stations…');
       place = knownPlace;
@@ -9737,7 +9738,7 @@ async function doSearch(knownPlace) {
 
     // Only a search that actually loaded stations becomes the shareable URL, so a
     // typo, unknown ZIP, or spot NOAA doesn't cover can't overwrite a good link.
-    if (await loadStationsAt(place.lat, place.lon, gen)) pushQueryParam(type, raw);
+    if (await loadStationsAt(place.lat, place.lon, gen)) pushQueryParam(type, raw, place);
 
   } catch (e) {
     if (gen !== searchGeneration) return;
@@ -10199,7 +10200,7 @@ function triggerPinSearch(lat, lng) {
   showOverlay('Fetching stations for pin location…');
   // Like doSearch: only a pin that actually loaded stations becomes the shareable URL.
   loadStationsAt(lat, lng, gen).then(loaded => {
-    if (loaded) pushQueryParam('coords', coordStr);
+    if (loaded) pushQueryParam('coords', coordStr, parseCoords(coordStr));
   }).catch(err => {
     if (gen !== searchGeneration) return;
     reportSearchError(err.message || 'Something went wrong');
@@ -10311,7 +10312,7 @@ fabLocate.addEventListener('click', () => {
      ?station=KDEN         → direct station lookup (fetch obs, pan map, open popup)
      ?lat=…&long=…         → coordinate search
      ?zip=…                → ZIP code search
-     ?addr=…               → address search
+     ?addr=…               → address search (with lat and long: at that spot)
 
    URLSearchParams decodes the values written by pushQueryParam exactly once.
    ───────────────────────────────────────────────────────────────────────────── */
@@ -10404,7 +10405,7 @@ fabLocate.addEventListener('click', () => {
   }
 
   /* ── Other params ── */
-  if (lat && lon) {
+  if (lat && lon && !addr) {
     zipInput.value = `${lat}, ${lon}`;
     // A broken coordinate link (e.g. ?lat=abc) must not silently turn into an
     // address search for the text "abc, def".
@@ -10417,7 +10418,9 @@ fabLocate.addEventListener('click', () => {
     else showToast('This link has an invalid ZIP code');
   } else if (addr) {
     zipInput.value = addr.trim();
-    doSearch();
+    // The spot the link says it is at; looked up when it says none (or nonsense).
+    const said = `${lat}, ${lon}`, spot = detectInputType(said) === 'coords' && parseCoords(said);
+    doSearch(spot && Math.abs(spot.lat) <= 90 && Math.abs(spot.lon) <= 180 ? spot : undefined);
   }
 })();
 

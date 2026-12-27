@@ -887,13 +887,13 @@ test('the iOS home-screen icon is a 180 px PNG (iOS takes no SVG there)', async 
 
 test('shared coordinate links never use exponent notation', () => {
   let written = '';
-  const push = vm.runInNewContext(`(() => { ${extractFunction('normalizeSearchText')} ${extractFunction('parseCoords')} ${extractFunction('pushQueryParam')} return pushQueryParam; })()`, {
-    URLSearchParams, String, Number, parseFloat,
+  const push = vm.runInNewContext(`(() => { ${extractFunction('normalizeSearchText')} ${extractFunction('pushQueryParam')} return pushQueryParam; })()`, {
+    URLSearchParams, String, Number,
     window: { location: { pathname: '/' }, history: { replaceState: (s, t, url) => { written = url; } } }
   });
-  push('coords', '0.0000001, 5');
+  push('coords', '0.0000001, 5', { lat: 0.0000001, lon: 5 });
   assert.equal(written, '/?lat=0&long=5');   // String(1e-7) would write "1e-7"
-  push('coords', '39.7392, -104.9903');
+  push('coords', '39.7392, -104.9903', { lat: 39.7392, lon: -104.9903 });
   assert.equal(written, '/?lat=39.7392&long=-104.9903');
 });
 
@@ -2242,21 +2242,33 @@ test('search URLs round-trip once-encoded and only after a successful lookup', (
   // Run the app's own pushQueryParam and read the URL back the way page load does.
   let written = '';
   const pushQueryParam = vm.runInNewContext(`(${extractFunction('pushQueryParam')})`, {
-    URLSearchParams, String,
-    parseCoords: raw => ({ lat: 1, lon: 2 }),
+    URLSearchParams, String, Number,
     window: { location: { pathname: '/app/' }, history: { replaceState: (_s, _t, url) => { written = url; } } }
   });
   for (const value of ['300 E Green St, Pasadena, CA', '50% + rain & snow', 'Montréal']) {
-    pushQueryParam('address', value);
-    assert.equal(new URLSearchParams(written.split('?')[1]).get('addr'), value);
+    pushQueryParam('address', value, { lat: 39.7392, lon: -104.9903 });
+    const link = new URLSearchParams(written.split('?')[1]);
+    assert.equal(link.get('addr'), value);
+    // …with the spot it was found at, so the link can't open another town's street.
+    assert.deepEqual([link.get('lat'), link.get('long')], ['39.7392', '-104.9903']);
+  }
+  assert.match(html, /if \(lat && lon && !addr\) \{/);
+  // The spot is used only when both numbers are whole: "104.9903W" read as +104.99 is China.
+  const spotOf = (lat, lon) => { let place = 'none';
+    vm.runInNewContext(`${extractFunction('normalizeSearchText')} ${extractFunction('detectInputType')} ${extractFunction('parseCoords')}
+      ${html.match(/const said = [\s\S]*?: undefined\);/)[0]}`, { lat, lon, doSearch: known => { place = known && { ...known }; } });
+    return place; };
+  assert.deepEqual(spotOf('39.7392', '-104.9903'), { lat: 39.7392, lon: -104.9903 });
+  for (const [lat, lon] of [['39.7392N', '104.9903W'], ['39,7', '-104,9'], ['95', '-104.9'], [null, null], ['39.7', '']]) {
+    assert.equal(spotOf(lat, lon), undefined, lat + ' / ' + lon);
   }
   assert.doesNotMatch(html, /decodeURIComponent\(params|safeDecodeParam/);
 
   // Only a search that loaded stations may replace the shareable link.
   const search = extractFunction('doSearch');
-  assert.match(search, /if \(await loadStationsAt\(place\.lat, place\.lon, gen\)\) pushQueryParam\(type, raw\);/);
+  assert.match(search, /if \(await loadStationsAt\(place\.lat, place\.lon, gen\)\) pushQueryParam\(type, raw, place\);/);
   assert.match(extractFunction('triggerPinSearch'),
-    /loadStationsAt\(lat, lng, gen\)\.then\(loaded => \{\s*if \(loaded\) pushQueryParam\('coords', coordStr\);/);
+    /loadStationsAt\(lat, lng, gen\)\.then\(loaded => \{\s*if \(loaded\) pushQueryParam\('coords', coordStr, parseCoords\(coordStr\)\);/);
   assert.equal((html.match(/pushQueryParam\(/g) || []).length, 3, 'definition + the two guarded calls only');
   // …and broken ?zip / ?lat links are rejected instead of becoming address searches.
   assert.match(html, /if \(detectInputType\(zipInput\.value\) === 'zip'\) doSearch\(\);/);
@@ -2606,7 +2618,7 @@ test('a found address is marked with the search pin', () => {
   assert.match(search, /if \(type === 'address'\) showSearchPin\(place\.lat, place\.lon\);\s*else removeDragPin\(\);/);
   // A picked suggestion that is already placed skips the second lookup, but still
   // shows the loading overlay like every other search.
-  assert.match(search, /\} else if \(knownPlace\) \{[\s\S]{0,200}?showOverlay\([^)]*\);\s*place = knownPlace;/);
+  assert.match(search, /\} else if \(knownPlace\) \{[\s\S]{0,240}?showOverlay\([^)]*\);\s*place = knownPlace;/);
 });
 
 test('station panel shows readings promptly and formats them cleanly', () => {

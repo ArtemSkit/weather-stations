@@ -350,13 +350,13 @@ Alerts move fast, so they are **re-fetched every 2 minutes** while a location st
 
 ## URL Query Parameters
 
-Every successful search updates the page URL, making results **bookmarkable and shareable**. Input that can't be resolved (invalid coordinates, unknown ZIP or address) leaves the URL — and the area on the map — unchanged. A link with non-numeric `lat`/`long` shows "This link has invalid coordinates", and a malformed `zip` shows "This link has an invalid ZIP code", instead of being searched as an address; and `station` ids are trimmed and upper-cased.
+Every successful search updates the page URL, making results **bookmarkable and shareable**. Input that can't be resolved (invalid coordinates, unknown ZIP or address) leaves the URL — and the area on the map — unchanged. A link with non-numeric `lat`/`long` (and no `addr`) shows "This link has invalid coordinates", and a malformed `zip` shows "This link has an invalid ZIP code", instead of being searched as an address; and `station` ids are trimmed and upper-cased.
 
 | Parameter | Example | Description |
 |---|---|---|
 | `lat` + `long` | `?lat=39.7392&long=-104.9903` | Coordinate search |
 | `zip` | `?zip=80202` | ZIP code search |
-| `addr` | `?addr=300%20E%20Green%20St%2C%20Pasadena%2C%20CA` | Address search |
+| `addr` | `?addr=300%20E%20Green%20St%2C%20Pasadena%2C%20CA` | Address search. The app also writes the spot it found (`&lat=…&long=…`), so the link opens the same place for everyone; without them the address is looked up |
 | `station` | `?station=KDEN` | Direct station lookup |
 
 ### `?station=KDEN`

@@ -999,6 +999,11 @@ test('alert popups pan clear of the banner and panel, and their × never covers 
   assert.deepEqual(viaPanel.bottomRight, [438, 16]);
   assert.deepEqual(viaPanel.topLeft, [16, 168]);
 
+  // A list longer than half the map: beside it when the map is wide enough, else as
+  // far under it as half the map.
+  assert.deepEqual(run({ x: 200, y: 400, map: desktop, panelRect: { left: 990, top: 116, bottom: 120 }, bannerBottom: 640 }).topLeft, [354, 16]);
+  assert.deepEqual(run({ x: 200, y: 400, map: narrow, panelRect: { left: 690, top: 116, bottom: 120 }, bannerBottom: 640 }).topLeft, [16, 300]);
+
   // Phone: full-width banner, bottom sheet, and a popup narrow enough that its ×
   // stays on a 360px screen.
   const phone = run({ x: 300, y: 150, map: { top: 95, bottom: 740, left: 0, right: 360, width: 360, height: 645 },

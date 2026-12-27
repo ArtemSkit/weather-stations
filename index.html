@@ -4976,7 +4976,7 @@ function fitAlertPopup(options, clientX, clientY) {
   // Never ask for more than half the map, or the popup would have nowhere to go.
   const clampY = v => Math.max(16, Math.min(v, mapBox.height / 2));
   const clampX = v => Math.max(16, Math.min(v, mapBox.width / 2));
-  let top = 16, right = 16, bottom = 16;
+  let left = 16, top = 16, right = 16, bottom = 16;
   if (popupPanel.style.display === 'block') {
     const panel = popupPanel.getBoundingClientRect();
     if (getComputedStyle(popupPanel).position === 'fixed') {   // phone bottom sheet
@@ -4992,9 +4992,15 @@ function fitAlertPopup(options, clientX, clientY) {
     // Where it ends up counts: a popup sticking out on the right is pushed left
     // by Leaflet's own auto-pan, possibly into the banner's column.
     const popupLeft = Math.min(clientX - halfWidth, mapBox.right - right - 2 * halfWidth);
-    if (popupLeft < banner.right) top = clampY(banner.bottom - mapBox.top + 8);
+    if (popupLeft < banner.right) {
+      const below = banner.bottom - mapBox.top + 8, beside = banner.right - mapBox.left + 8;
+      // A list longer than half the map leaves too little room under it: the popup
+      // goes beside it instead, where the map is wide enough for both.
+      if (below > mapBox.height / 2 && mapBox.width - beside - right >= 2 * halfWidth) left = beside;
+      else top = clampY(below);
+    }
   }
-  options.autoPanPaddingTopLeft = [16, top];
+  options.autoPanPaddingTopLeft = [left, top];
   options.autoPanPaddingBottomRight = [right, bottom];
   // Leave room for the popup's own frame and tip in what remains, so on short
   // screens its content scrolls instead of being cut off at the map's edge.

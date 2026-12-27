@@ -4566,7 +4566,7 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
 
   // The loader follows only NOAA's own /gridpoints/ links and reads both forecasts.
   const requested = [];
-  let extrasAsked = 0;
+  let extrasAsked = 0, held = () => null;   // (held: a request made to wait)
   const extrasHad = [];
   const answers = {
     'https://api.weather.gov/points/40.0000,-104.4000': { properties: {
@@ -4590,6 +4590,7 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
     return fetchAreaForecast;
   })()`, { URL, Date, fetchJsonWithTimeout: async url => {
     requested.push(url);
+    await held(url);
     return { response: { ok: url in answers, status: url in answers ? 200 : 500 }, data: answers[url] };
   }, fetchAirAndPressure: async (lat, lon, have) => {
     extrasAsked++;   // the first answer fails entirely; the next brings both parts
@@ -4603,13 +4604,14 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
   assert.equal(forecast.place, '7 mi SE of Keenesburg, CO');
   assert.equal(forecast.days.length, 1);
   assert.equal(forecast.hours.length, 2);
-  await load(40, -104.4);
+  const again = await load(40, -104.4);
   assert.equal(requested.length, 3, 'a second open within minutes reuses the answer');
+  assert.deepEqual([again.at, again.place, again.days.length, again.hours.length], [forecast.at, forecast.place, 1, 2]);
   // …but air and pressure missing last time are asked for again, not kept missing
   // (handing over what there is, so only the missing part is fetched).
   assert.equal(extrasAsked, 2);
   assert.equal(extrasHad[1].aqiNow, null);
-  assert.equal(forecast.extras.aqiNow, 12);
+  assert.equal(again.extras.aqiNow, 12);
   await load(40, -104.4);
   assert.equal(extrasAsked, 2, 'once they are in, they are reused too');
   const label = vm.runInNewContext(`(() => { ${extractFunction('degToCompass')} ${extractFunction('forecastPlaceLabel')} return forecastPlaceLabel; })()`);
@@ -4626,6 +4628,42 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
   assert.equal(label(at(3376, 400)), '2 mi NE of Golden, CO');
   assert.equal(label({ properties: { city: 'Golden' } }), '');
   assert.equal(label(undefined), '');
+  // One of the two forecasts failing: the other is shown, with why it is missing. Asked
+  // again, only the missing one is fetched and the other stays. Both failing: an error.
+  answers['https://api.weather.gov/points/41.0000,-104.0000'] = { properties: {
+    forecast: 'https://api.weather.gov/gridpoints/Y/1,1/forecast', forecastHourly: 'https://api.weather.gov/gridpoints/Y/1,1/forecast/hourly' } };
+  await assert.rejects(load(41, -104), /HTTP 500/);
+  answers['https://api.weather.gov/gridpoints/Y/1,1/forecast/hourly'] = { properties: { periods: [{}, {}], updateTime: 'then' } };
+  const half = await load(41, -104);
+  assert.deepEqual([half.days.length, half.hours.length, half.updated], [0, 2, 'then']);
+  assert.match(half.daysError.message, /HTTP 500/);
+  assert.equal(half.hoursError, undefined);
+  requested.length = 0;
+  const stillHalf = await load(41, -104);
+  assert.deepEqual(requested, ['https://api.weather.gov/gridpoints/Y/1,1/forecast'], 'only the missing half');
+  assert.deepEqual([stillHalf.hours.length, /HTTP 500/.test(stillHalf.daysError?.message)], [2, true], 'the good half is not lost');
+  answers['https://api.weather.gov/gridpoints/Y/1,1/forecast'] = { properties: { periods: [{}], updateTime: 'now' } };
+  const whole = await load(41, -104);
+  assert.deepEqual([whole.days.length, whole.hours.length, whole.daysError, whole.updated, whole.at], [1, 2, undefined, 'now', half.at]);
+  requested.length = 0;
+  await load(41, -104);
+  assert.equal(requested.length, 0, 'whole now: reused');
+  // A half that comes late doesn't take the place of a whole one that came meanwhile.
+  const [weekUrl, hourlyUrl] = ['forecast', 'forecast/hourly'].map(path => 'https://api.weather.gov/gridpoints/Z/1,1/' + path);
+  answers['https://api.weather.gov/points/42.0000,-104.0000'] = { properties: { forecast: weekUrl, forecastHourly: hourlyUrl } };
+  answers[weekUrl] = { properties: { periods: [{}] } };
+  let hang = true, giveUp;
+  held = url => (hang && url === hourlyUrl ? new Promise((_, reject) => { giveUp = reject; }) : null);
+  const slowOne = load(42, -104);
+  await new Promise(resolve => setTimeout(resolve));
+  hang = false;
+  answers[hourlyUrl] = { properties: { periods: [{}, {}] } };
+  await load(42, -104);
+  giveUp(new Error('timed out'));
+  assert.equal((await slowOne).hoursError.message, 'timed out');
+  requested.length = 0;
+  assert.equal((await load(42, -104)).hours.length, 2);
+  assert.equal(requested.length, 0, 'the whole one is still there');
   // A /points answer linking anywhere but NOAA's own API is refused.
   answers['https://api.weather.gov/points/40.0000,-100.0000'] = { properties: {
     forecast: 'https://evil.example/forecast', forecastHourly: 'https://api.weather.gov/gridpoints/X/1,1/forecast/hourly' } };
@@ -4780,6 +4818,122 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
   assert.equal(fctx.forecastFoot.textContent, 'National Weather Service');
   assert.equal(panels.hours.innerHTML, panels.days.innerHTML);
   assert.equal(fctx.forecastSeq, 4);
+  // Renewing a forecast left open: it stays until the new one is in — and stays on when
+  // that fails. (Opening afresh says why it failed.) Periods already over are left out.
+  const renewed = { innerHTML: 'old' }, drawn = [];
+  let answer = () => Promise.reject(new Error('down'));
+  const ended = { name: 'Today', endTime: new Date(Date.now() - 60_000).toISOString() };
+  const tonight = { name: 'Tonight', endTime: new Date(Date.now() + 3_600_000).toISOString() };
+  const hourMs = 3_600_000, picked = [], focused = [];
+  let strip = { scrollLeft: 300, dataset: { from: String(10 * hourMs) } };
+  let focusIn = null;   // what has the keyboard focus: something in a panel ('#fc-hours *'), or the panel itself
+  let dayRows = [{ open: false }, { open: true }, { open: false }], newRows = [{ start: 1.5, end: 2 }, { start: 2, end: 3 }, { start: 3, end: 4 }];
+  renewed.querySelectorAll = () => dayRows;
+  renewed.querySelector = () => (renewed.innerHTML.includes('fc-retry') ? {} : null);
+  const octx = { forecastPoint: { lat: 40, lon: -105 }, forecastSeq: 0, forecastShownAt: 5, weekHour: 0, STRIP_COL: 56,
+    weekModel: { selected: 2, rows: [{ start: 0, end: 1 }, { start: 1, end: 2 }, { start: 2, end: 3 }] }, selectWeekDay: i => picked.push(i), aqiHtml: v => 'AQI ' + v,
+    forecastDialog: { open: true, showModal() {} }, fcDays: renewed, fcHours: { innerHTML: 'old', querySelector: sel => (sel === '.fc-strip' ? strip : octx.fcHours.innerHTML.includes('fc-retry') ? {} : null) },
+    forecastNow: {}, forecastPlace: {}, forecastFoot: {}, Date, escapeHtml,
+    fetchAreaForecast: () => answer(), forecastErrorReason: e => e.message, hourlyHumidity: () => null, hourlyHeat: () => null,
+    document: { get activeElement() { return { closest: sel => (sel.split(', ').includes(focusIn) ? {} : null) }; } },
+    fcTabDays: { getAttribute: () => 'false', focus() {} }, fcTabHours: { focus: () => focused.push('hours tab') },
+    forecastWeekModel: days => { drawn.push(days); return { selected: 0, rows: newRows }; }, renderForecastDays: () => 'new days', renderForecastWeek: () => '',
+    renderForecastHours: () => 'new hours', updateHourStripNav() {}, airSourcesHtml: () => '' };
+  const open = vm.runInNewContext(`(async ${extractFunction('openForecast')})`, octx);
+  await open(true);
+  assert.equal(renewed.innerHTML, 'old', 'kept');
+  answer = async () => ({ at: 7, days: [ended, tonight], hours: [], daysError: new Error('down') });
+  await open(true);
+  assert.equal(renewed.innerHTML, 'old', 'half a new one does not replace a whole old one');
+  // (…nor does a search that failed behind it, leaving no area to ask for.)
+  octx.forecastPoint = null;
+  await open(true);
+  assert.equal(renewed.innerHTML, 'old');
+  octx.forecastPoint = { lat: 40, lon: -105 };
+  // The new one keeps the reader's place: the day picked and the days opened (each told by
+  // its end, as "Today" becomes "Tonight" and the first day drops off the list) and the
+  // hour the strip was scrolled to (two hours over since: two columns gone from its start).
+  octx.renderForecastDays = () => { dayRows = [{}, {}, {}]; return 'new days'; };
+  answer = async () => ({ at: 8, days: [tonight], hours: [], extras: { aqiNow: 42 } });
+  const newStrip = from => () => { strip = { scrollLeft: 0, dataset: { from: String(from * hourMs) } }; return 'new hours'; };
+  octx.renderForecastHours = newStrip(12);
+  focusIn = '#fc-hours *';
+  await open(true);
+  assert.deepEqual(focused, ['hours tab'], 'focus stays in the dialog as what had it is replaced');
+  assert.match(extractFunction('openForecast'), /closest\('#fc-days \*, #fc-hours \*'\)/);
+  focusIn = null;
+  assert.deepEqual(picked, [1]);
+  assert.deepEqual(dayRows.map(row => row.open), [true, false, false]);
+  assert.equal(strip.scrollLeft, 300 - 2 * 56);
+  // The last day, picked and opened while it had no night yet: told by its start. An hour
+  // scrolled to that is over by now: the strip starts at the current one.
+  octx.weekModel = { selected: 1, rows: [{ start: 1.5, end: 2 }, { start: 2, end: 2.5 }] };
+  dayRows = [{ open: false }, { open: true }];
+  octx.renderForecastHours = newStrip(30);
+  await open(true);
+  assert.deepEqual([picked.pop(), dayRows.map(row => row.open), strip.scrollLeft], [1, [false, true, false], 0]);
+  assert.equal(octx.forecastNow.innerHTML, 'Air quality now: AQI 42');
+  // An answer that comes after another place's was asked for is not shown…
+  let arrive;
+  answer = () => new Promise(resolve => { arrive = resolve; });
+  const late = open(true), arriveLate = arrive;
+  octx.forecastPoint = { lat: 41, lon: -104 };
+  answer = async () => ({ at: 8, days: [tonight], hours: [], place: '', extras: {} });
+  octx.forecastPlace.textContent = 'Near Denver, CO';
+  await open(true);
+  assert.equal(octx.forecastPlace.textContent, 'Near 41.000, -104.000', '…nor an earlier place\'s name kept');
+  arriveLate({ at: 6, days: [], hours: [], place: 'Too late', extras: {} });
+  await late;
+  assert.deepEqual([octx.forecastPlace.textContent, octx.forecastShownAt], ['Near 41.000, -104.000', 8]);
+  octx.forecastPoint = { lat: 40, lon: -105 };
+  // While it loads afresh there is none on show to renew.
+  answer = () => new Promise(resolve => { arrive = resolve; });
+  const fresh = open();
+  assert.equal(octx.forecastShownAt, 0);
+  arrive({ at: 8, days: [tonight], hours: [] });
+  await fresh;
+  picked.length = 1;
+  // Opened afresh it starts at the top; the half that came is shown beside the failure.
+  answer = async () => ({ at: 7, days: [ended, tonight], hours: [], daysError: new Error('down') });
+  await open();
+  assert.match(renewed.innerHTML, /Couldn't load the forecast: down\./);
+  assert.equal(octx.fcHours.innerHTML, 'new hours', 'the half that came is shown');
+  assert.deepEqual([picked.length, strip.scrollLeft, focused.length], [1, 0, 1]);
+  answer = async () => ({ at: 7, days: [tonight], hours: [], hoursError: new Error('busy') });
+  await open();
+  assert.deepEqual([renewed.innerHTML, /Couldn't load the forecast: busy\.[^]*Try again/.test(octx.fcHours.innerHTML)], ['new days', true]);
+  // Renewed with the same half missing still: the half that came is new, so it is shown.
+  octx.renderForecastDays = () => 'newer days';
+  await open(true);
+  assert.deepEqual([renewed.innerHTML, octx.fcHours.innerHTML.includes('fc-retry')], ['newer days', true]);
+  // …but an error doesn't take the place of the half on show.
+  answer = async () => ({ at: 7, days: [], hours: [], daysError: new Error('down') });
+  await open(true);
+  assert.equal(renewed.innerHTML, 'newer days');
+  octx.renderForecastDays = () => 'new days';
+  octx.forecastNow.hidden = false;
+  answer = async () => ({ at: 9, days: [ended, tonight], hours: [] });
+  focusIn = '#fc-hours';
+  await open(true);
+  assert.equal(focused.length, 1, 'the panel itself is not replaced: its focus (and scroll keys) stay');
+  assert.equal(renewed.innerHTML, 'new days');
+  assert.equal(octx.forecastNow.hidden, true, 'no new air quality: the old one goes');
+  assert.deepEqual(Array.from(drawn.at(-1), p => p.name), ['Tonight']);
+  assert.equal(octx.forecastShownAt, 9);
+  // Renewed only when back on screen, with a forecast on show that is too old to reuse.
+  const renews = (visibilityState, isOpen, age) => {
+    const asked = [];
+    vm.runInNewContext(`(${extractFunction('renewForecast')})()`, { Date, FORECAST_VIEW_TTL_MS: 600_000,
+      document: { visibilityState }, forecastDialog: { open: isOpen }, forecastShownAt: age == null ? 0 : Date.now() - age,
+      openForecast: refresh => asked.push(refresh) });
+    return asked.join();
+  };
+  assert.deepEqual([renews('visible', true, 700_000), renews('hidden', true, 700_000), renews('visible', false, 700_000),
+                    renews('visible', true, 60_000), renews('visible', true, null)], ['true', '', '', '', '']);
+  // (Coming back to the page, or back online: a phone just woken often isn't yet.)
+  assert.match(html, /document\.addEventListener\('visibilitychange', renewForecast\);\s*window\.addEventListener\('online', renewForecast\);/);
+  // The button opens it afresh: the click event must not arrive as "refresh".
+  assert.match(html, /forecastBtn\.addEventListener\('click', \(\) => openForecast\(\)\);/);
   // (Touch screens: FIND, not the search box — no keyboard popping up.)
   assert.match(html, /forecastDialog\.addEventListener\('close', \(\) => \{[\s\S]*?if \(!forecastBtn\.hidden \|\| !stranded\) return;\s*\(window\.matchMedia\('\(pointer: coarse\)'\)\.matches \? searchBtn : zipInput\)\.focus\(\);/);
   // Phones: the home-bar room is inside the sheet, so a tap there doesn't close it.
@@ -5356,7 +5510,7 @@ test('wide screens: the week shows from 720 × 600 up; phones keep the list', ()
   // (After the phone rules, so a large touch screen gets it too.)
   assert.ok(html.indexOf('.fc-week { display: none; }') > html.indexOf('@media (pointer: coarse), (max-width: 640px)'));
   // Both are drawn; CSS shows the one that fits.
-  assert.match(extractFunction('openForecast'), /weekModel = forecastWeekModel\(forecast\.days, forecast\.hours, extras, point\);[\s\S]*?fcDays\.innerHTML = renderForecastDays\(forecast\.days, extras, point\) \+ renderForecastWeek\(weekModel\);/);
+  assert.match(extractFunction('openForecast'), /weekModel = forecastWeekModel\(days, forecast\.hours, extras, point\);[\s\S]*?: renderForecastDays\(days, extras, point\) \+ renderForecastWeek\(weekModel\);/);
   // Days are a tab list (arrow keys); the chart steps through hours and Enter picks the day.
   assert.match(html, /\{ ArrowRight: Math\.min\(at \+ 1, last\), ArrowLeft: Math\.max\(at - 1, 0\), Home: 0, End: last \}\[e\.key\]/);
   assert.match(html, /\{ ArrowRight: 1, ArrowLeft: -1, PageDown: 24, PageUp: -24 \}\[e\.key\]/);
@@ -5448,7 +5602,7 @@ test('hourly: the next hours at a glance — temperature curve, rain, wind, air,
   assert.match(strip, /<svg class="fc-strip-svg fc-strip-press-line"[^>]*style="top:[\d.]+px"[^>]*><path d="M28,[^]*?>30\.06<\/text>/);
   assert.match(strip, /<svg class="fc-strip-svg fc-strip-hum-line"[^>]*><path d="M28,[^]*?>90%<\/text>/);
   // The rows' heights come from the strip (and a row with nothing to show folds away).
-  assert.match(strip, /<div class="fc-strip" aria-hidden="true" tabindex="-1" style="--strip-rows:18px 32px 124px 18px 54px 44px 50px 28px 50px">/);
+  assert.match(strip, /<div class="fc-strip" data-from="\d+" aria-hidden="true" tabindex="-1" style="--strip-rows:18px 32px 124px 18px 54px 44px 50px 28px 50px">/);
   // The curve through each hour, a dot per hour; the nights shaded, sunset and sunrise marked.
   const tempGraph = strip.match(/<svg class="fc-strip-svg" width[^]*?<\/svg>/)[0];
   assert.equal((tempGraph.match(/<circle /g) || []).length, 30);
@@ -5530,7 +5684,7 @@ test('hourly: the next hours at a glance — temperature curve, rain, wind, air,
   assert.match(strip, /<span class="fc-strip-sun" style="left:[\d.]+px;top:182px" title="Sunset">/);
   assert.match(html, /const offsetAt = t => isoOffsetMinutes\(\(hours\.find\(p => t < Date\.parse\(p\.endTime\)\) \|\| hours\[0\]\)\.startTime\);/);
   // Nothing in the aria-hidden strip takes focus; ‹ › are mouse-only.
-  assert.match(strip, /<div class="fc-strip" aria-hidden="true" tabindex="-1" style="--strip-rows:[^"]+">/);
+  assert.match(strip, /<div class="fc-strip" data-from="\d+" aria-hidden="true" tabindex="-1" style="--strip-rows:[^"]+">/);
   assert.match(html, /const STRIP_CURVE = \{ top: 58, height: 124, pad: 8, base: 12, label: 22 \};/);
   // Clicking an hour shows it in the full list; ‹ › step six hours.
   assert.match(html, /fcHours\.querySelectorAll\('\.fc-hour:not\(\.fc-hour-head\)'\)\[\+col\.dataset\.hour\]/);

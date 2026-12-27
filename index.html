@@ -7767,48 +7767,58 @@ window.addEventListener('online', () => {
 });
 
 /**
- * Load the 7-day and hourly forecasts for a point (cached for a few minutes).
+ * Load the 7-day and hourly forecasts for a point. Reused for a few minutes, when only
+ * what couldn't be had last time is asked for again: one of the two forecasts, the air
+ * quality or the pressure (so Try again meanwhile keeps the half that did load).
  * Only follows NOAA's own /gridpoints/ links from the /points answer.
- * @returns {Promise<{at:number, place:string, days:Object[], hours:Object[], updated:string, extras:Object}>}
- * @throws {Error} with a short, readable reason
+ * @returns {Promise<{at:number, place:string, days:Object[], hours:Object[], daysError:?Error,
+ *          hoursError:?Error, updated:string, extras:Object, urls:string[], answers:Object[]}>}
+ *          (an error: why that half is missing; urls and answers: the two forecasts' links
+ *          and what each brought, for asking again)
+ * @throws {Error} with a short, readable reason, when neither forecast can be had
  */
 async function fetchAreaForecast(lat, lon) {
   const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
   const hit = forecastViewCache.get(key);
-  if (hit && Date.now() - hit.at < FORECAST_VIEW_TTL_MS) {
-    // Air quality or pressure that couldn't be had last time is asked for again
-    // (only what's missing), rather than kept missing as long as the NWS forecast is reused.
-    if (!hasAir(hit.extras) || !hasPressure(hit.extras)) {
-      hit.extras = await fetchAirAndPressure(lat, lon, hit.extras);
-    }
-    return hit;
-  }
+  const kept = hit && Date.now() - hit.at < FORECAST_VIEW_TTL_MS ? hit : null;
 
   // Air quality and pressure (Open-Meteo) load alongside the NWS forecast. They
   // never fail it: a part that can't be had is just left out (see the function).
-  const extrasLoad = fetchAirAndPressure(lat, lon);
-  const { response: ptRes, data: point } = await fetchJsonWithTimeout(`https://api.weather.gov/points/${key}`);
-  if (ptRes.status === 404) throw new Error('the NWS has no forecast here — coverage is US only');
-  if (!ptRes.ok) throw new Error(`the NWS answered HTTP ${ptRes.status}`);
-  const props = point?.properties || {};
-  const urls = [props.forecast, props.forecastHourly];
-  if (!urls.every(url => isTrustedNwsApiUrl(url, '/gridpoints/'))) {
-    throw new Error('the NWS has no forecast for this spot');
+  const extrasLoad = kept && hasAir(kept.extras) && hasPressure(kept.extras) ? kept.extras
+    : fetchAirAndPressure(lat, lon, kept?.extras);
+  let { place, urls } = kept || {};
+  if (!kept) {
+    const { response: ptRes, data: point } = await fetchJsonWithTimeout(`https://api.weather.gov/points/${key}`);
+    if (ptRes.status === 404) throw new Error('the NWS has no forecast here — coverage is US only');
+    if (!ptRes.ok) throw new Error(`the NWS answered HTTP ${ptRes.status}`);
+    const props = point?.properties || {};
+    place = forecastPlaceLabel(props.relativeLocation);
+    urls = [props.forecast, props.forecastHourly];
+    if (!urls.every(url => isTrustedNwsApiUrl(url, '/gridpoints/'))) {
+      throw new Error('the NWS has no forecast for this spot');
+    }
   }
-  const answers = await Promise.all(urls.map(url => fetchJsonWithTimeout(url)));
-  for (const { response } of answers) {
-    // NWS grids now and then answer 500 for a minute or two: worth a retry.
+  // NWS grids now and then answer 500 for a minute or two, often for only one of the
+  // two: the other is still shown.
+  const answers = await Promise.allSettled(urls.map(async (url, i) => {
+    if (kept?.answers[i].value) return kept.answers[i].value;
+    const { response, data } = await fetchJsonWithTimeout(url);
     if (!response.ok) throw new Error(`the NWS forecast answered HTTP ${response.status}`);
-  }
-  const [days, hours] = answers.map(({ data }) =>
-    (Array.isArray(data?.properties?.periods) ? data.properties.periods : []));
+    return data?.properties;
+  }));
+  const [week, hourly] = answers;
+  if (week.reason && hourly.reason) throw week.reason;
+  const periods = answer => (Array.isArray(answer.value?.periods) ? answer.value.periods : []);
   const result = {
-    at: Date.now(), days, hours,
-    place: forecastPlaceLabel(props.relativeLocation),
-    updated: answers[0].data?.properties?.updateTime || '',
-    extras: await extrasLoad
+    at: kept ? kept.at : Date.now(), days: periods(week), hours: periods(hourly),
+    daysError: week.reason, hoursError: hourly.reason, place,
+    updated: (week.value || hourly.value)?.updateTime || '',
+    extras: await extrasLoad, urls, answers
   };
-  setBoundedCache(forecastViewCache, key, result, FORECAST_VIEW_CACHE_LIMIT);
+  // (Half an answer, late, must not take the place of a whole one that came meanwhile.)
+  if (forecastViewCache.get(key) === hit || !(week.reason || hourly.reason)) {
+    setBoundedCache(forecastViewCache, key, result, FORECAST_VIEW_CACHE_LIMIT);
+  }
   return result;
 }
 
@@ -8702,7 +8712,7 @@ function renderHourStrip(hours, now, extras, point) {
   return '<div class="fc-strip-wrap">' +
     // Drawn for the eye: the list under it reads the same hours out in full.
     // (tabindex -1: browsers make a scroll box focusable by itself — not this one.)
-    '<div class="fc-strip" aria-hidden="true" tabindex="-1" style="--strip-rows:' +
+    '<div class="fc-strip" data-from="' + t0 + '" aria-hidden="true" tabindex="-1" style="--strip-rows:' +
         Object.values(rows).map(h => h + 'px').join(' ') + '">' +
       '<div class="fc-strip-labels">' + labels + '</div>' +
       '<div class="fc-strip-cols" style="width:' + width + 'px">' + nights.join('') + rules + cols + curve + lines + marks.join('') + '</div>' +
@@ -9182,7 +9192,7 @@ function renderForecastWeek(model, now = Date.now()) {
       '<div class="fc-wk-chart" tabindex="0" role="group" aria-label="Hour by hour: temperature, how hot it feels, chance of rain, humidity, air quality and pressure. Use the arrow keys to go through the hours and Enter to pick that day.">' +
         '<div class="fc-wk-back" aria-hidden="true">' + backdrop + '</div>' +
         '<div aria-hidden="true">' + (strips.length ? strips.map(st => st.plot).join('')
-          : '<p class="fc-empty">The NWS sent no hourly forecast for these days.</p>') + '</div>' +
+          : '<p class="fc-empty">There is no hourly forecast for these days right now.</p>') + '</div>' +
         '<span class="fc-wk-cursor" aria-hidden="true" hidden></span><span class="fc-wk-dot" aria-hidden="true" hidden></span>' +
         '<div class="fc-wk-tip" aria-hidden="true" hidden></div>' +
       '</div>' +
@@ -9241,7 +9251,7 @@ function weekRowAt(fraction) {
 
 /**
  * The hour nearest to a spot across the chart (0–1), or -1 with no hours (a single
- * one is none: the chart then says the NWS sent no hourly forecast).
+ * one is none: the chart then says there is no hourly forecast).
  */
 function weekHourAt(fraction) {
   const model = weekModel;
@@ -9444,9 +9454,17 @@ function hourlyHeat(hours) {
   return byHour;
 }
 
-/** Open the forecast for the area on the map (or load it again: the Retry button). */
-async function openForecast() {
+/** When the forecast on show was fetched (ms); 0 while none is. */
+let forecastShownAt = 0;
+
+/**
+ * Open the forecast for the area on the map (or load it again: the Retry button).
+ * @param {boolean} [refresh] - renew the one on show: it stays until the new one is in,
+ *        and stays on if that can't be had
+ */
+async function openForecast(refresh = false) {
   if (!forecastPoint) {
+    if (refresh) return;   // (what's on show stays)
     // A search that failed behind the open forecast took its area away: say so
     // instead of letting Try again do nothing.
     if (forecastDialog.open) {
@@ -9462,40 +9480,79 @@ async function openForecast() {
   const point = forecastPoint;
   const { lat, lon } = point;
   const seq = ++forecastSeq;
-  forecastPlace.textContent = `Near ${lat.toFixed(3)}, ${lon.toFixed(3)}`;
-  forecastFoot.textContent = 'National Weather Service';
-  forecastNow.hidden = true;   // the last place's air doesn't describe this one
-  weekModel = null;            // …nor its week
-  fcDays.innerHTML = fcHours.innerHTML = '<p class="fc-empty">Loading the forecast…</p>';
-  if (!forecastDialog.open) forecastDialog.showModal();
+  const near = `Near ${lat.toFixed(3)}, ${lon.toFixed(3)}`;
+  if (!refresh) {
+    forecastShownAt = 0;
+    forecastPlace.textContent = near;
+    forecastFoot.textContent = 'National Weather Service';
+    forecastNow.hidden = true;   // the last place's air doesn't describe this one
+    weekModel = null;            // …nor its week
+    fcDays.innerHTML = fcHours.innerHTML = '<p class="fc-empty">Loading the forecast…</p>';
+    if (!forecastDialog.open) forecastDialog.showModal();
+  }
+  const failure = error => `<p class="fc-empty">Couldn't load the forecast: ${escapeHtml(forecastErrorReason(error))}.` +
+    ' <button type="button" class="fc-retry">Try again</button></p>';
   try {
     const forecast = await fetchAreaForecast(lat, lon);
     if (seq !== forecastSeq || !forecastDialog.open) return;   // closed, or opened again
-    if (forecast.place) forecastPlace.textContent = forecast.place;
+    // (Renewing with only half of it: an error never takes the place of a half on show.)
+    const shown = panel => !panel.querySelector('.fc-retry');
+    if (refresh && ((forecast.daysError && shown(fcDays)) || (forecast.hoursError && shown(fcHours)))) return;
+    forecastPlace.textContent = forecast.place || near;
     // (Open-Meteo's air quality and pressure, and the hours' humidity and heat index for the days.)
     const extras = { ...forecast.extras, humidity: hourlyHumidity(forecast.hours), heat: hourlyHeat(forecast.hours) };
-    weekModel = forecastWeekModel(forecast.days, forecast.hours, extras, point);
+    // (A forecast issued a while ago can still start with a period that is over.)
+    const days = forecast.days.filter(p => !(Date.parse(p?.endTime) <= Date.now()));
+    // A refresh keeps the reader's place: the day picked, the days opened (each told by
+    // its end, as "Today" may be "Tonight" by now, or its start: the last day gets its
+    // night later) and the hour the strip was scrolled to.
+    const dayRows = () => [...fcDays.querySelectorAll('.fc-day')], hourStrip = () => fcHours.querySelector('.fc-strip');
+    const sameDay = (a, b) => a?.end === b.end || a?.start === b.start;
+    const old = refresh ? weekModel : null, oldRows = dayRows();
+    const opened = old ? old.rows.filter((row, i) => oldRows[i]?.open) : [];
+    const oldStrip = refresh ? hourStrip() : null, scrolled = oldStrip?.scrollLeft;
+    weekModel = forecastWeekModel(days, forecast.hours, extras, point);
     weekHour = -1;
+    // Something in the panels that has the keyboard focus is about to be replaced: keep
+    // the focus in the dialog, on the open tab. (A panel itself stays, and keeps it.)
+    if (refresh && document.activeElement?.closest('#fc-days *, #fc-hours *'))
+      (fcTabDays.getAttribute('aria-selected') === 'true' ? fcTabDays : fcTabHours).focus();
     // Both the phone list and the wide-screen week: CSS shows the one that fits.
-    fcDays.innerHTML = renderForecastDays(forecast.days, extras, point) + renderForecastWeek(weekModel);
-    fcHours.innerHTML = renderForecastHours(forecast.hours, Date.now(), extras, point);
-    updateHourStripNav(fcHours.querySelector('.fc-strip'));
-    if (extras?.aqiNow != null) {
-      forecastNow.innerHTML = 'Air quality now: ' + aqiHtml(extras.aqiNow);
-      forecastNow.hidden = false;
+    fcDays.innerHTML = forecast.daysError ? failure(forecast.daysError)
+      : renderForecastDays(days, extras, point) + renderForecastWeek(weekModel);
+    fcHours.innerHTML = forecast.hoursError ? failure(forecast.hoursError)
+      : renderForecastHours(forecast.hours, Date.now(), extras, point);
+    forecastShownAt = forecast.at;
+    if (old && weekModel) {
+      selectWeekDay(weekModel.rows.findIndex(row => sameDay(row, old.rows[old.selected])));
+      dayRows().forEach((el, i) => { el.open = opened.some(row => sameDay(weekModel.rows[i], row)); });
     }
+    const strip = hourStrip();
+    if (scrolled && strip) {   // (the hours over since then are gone from its start)
+      strip.scrollLeft = Math.max(0, scrolled - (strip.dataset.from - oldStrip.dataset.from) / 3_600_000 * STRIP_COL);
+    }
+    updateHourStripNav(strip);
+    forecastNow.hidden = extras.aqiNow == null;   // (the last one's must not stay when there is none)
+    if (!forecastNow.hidden) forecastNow.innerHTML = 'Air quality now: ' + aqiHtml(extras.aqiNow);
     forecastFoot.innerHTML = 'National Weather Service' +
       (forecast.updated ? ' · updated ' + escapeHtml(formatWhen(forecast.updated)) : '') +
       airSourcesHtml(extras);
   } catch (error) {
-    if (seq !== forecastSeq || !forecastDialog.open) return;
-    fcDays.innerHTML = fcHours.innerHTML =
-      `<p class="fc-empty">Couldn't load the forecast: ${escapeHtml(forecastErrorReason(error))}.` +
-      ' <button type="button" class="fc-retry">Try again</button></p>';
+    if (seq !== forecastSeq || !forecastDialog.open || refresh) return;
+    fcDays.innerHTML = fcHours.innerHTML = failure(error);
   }
 }
 
-forecastBtn.addEventListener('click', openForecast);
+forecastBtn.addEventListener('click', () => openForecast());   // (not the click event as `refresh`)
+// Back to the page with the forecast still open (a phone put the app to sleep):
+// renew it once it is too old to be reused. A phone just woken may not be online yet:
+// then as soon as it is.
+function renewForecast() {
+  if (document.visibilityState === 'visible' && forecastDialog.open && forecastShownAt &&
+      Date.now() - forecastShownAt >= FORECAST_VIEW_TTL_MS) openForecast(true);
+}
+document.addEventListener('visibilitychange', renewForecast);
+window.addEventListener('online', renewForecast);
 document.getElementById('forecast-close').addEventListener('click', () => forecastDialog.close());
 fcTabDays.addEventListener('click', () => selectForecastTab('days'));
 fcTabHours.addEventListener('click', () => selectForecastTab('hours'));

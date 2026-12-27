@@ -5476,6 +5476,7 @@ let alertFocusTimer = 0;
 
 /** Take the highlight away (its time is up, a click on the map, or a new zoom). */
 function clearAlertFocus() {
+  alertFocusSeq++;   // (one still on its way to its area shows nothing: a new search took the map)
   clearTimeout(alertFocusTimer);
   alertFocusLayer.clearLayers();
   alertFocusPanes.forEach(pane => pane.classList.remove('fading'));

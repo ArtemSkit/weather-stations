@@ -1471,7 +1471,7 @@ test('alert times never invent an end and show a future start', () => {
   assert.match(focus, /className: 'alert-focus-halo'[\s\S]*className: 'alert-focus-line'[\s\S]*dashArray: '10 8'/);
   assert.match(focus, /map\.on\('click', clearAlertFocus\);[\s\S]*alertFocusPanes\.forEach\(pane => pane\.classList\.add\('fading'\)\);[\s\S]*setTimeout\(clearAlertFocus, ALERT_FOCUS_FADE_MS\)/);
   assert.match(focus, /pane: 'alertFocusLabel'/);
-  assert.match(extractFunction('clearAlertFocus'), /alertFocusLayer\.clearLayers\(\);[\s\S]*map\.off\('click', clearAlertFocus\);/);
+  assert.match(extractFunction('clearAlertFocus'), /alertFocusSeq\+\+;[\s\S]*alertFocusLayer\.clearLayers\(\);[\s\S]*map\.off\('click', clearAlertFocus\);/);
   assert.match(html, /\.leaflet-alertFocus-pane,\s*\.leaflet-alertFocusLabel-pane \{ pointer-events: none; transition: opacity 0\.8s ease; \}/);
   // What the user opened stays open when the list is rebuilt.
   bannerCtx.openAlertGroups.add('Extreme Heat Warning');

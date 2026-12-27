@@ -1194,9 +1194,10 @@
      keep the crosshair there too (their clicks reach the map in pin mode). */
   #map.tap-mode .leaflet-liveAlerts-pane canvas { cursor: crosshair !important; }
   /* Live alerts on: the searched area's own polygons and labels are hidden (not
-     removed), so nothing is drawn twice and they return intact afterwards. */
-  #map.live-alerts-on .wx-alert-area,
-  #map.live-alerts-on .alert-area-label:not(.live-area-label) { display: none; }
+     removed), so nothing is drawn twice and they return intact afterwards. (The labels
+     keep their size: Leaflet needs it to centre one drawn or moved meanwhile.) */
+  #map.live-alerts-on .wx-alert-area { display: none; }
+  #map.live-alerts-on .alert-area-label:not(.live-area-label) { visibility: hidden; }
   /* Live alerts off: their canvas, which covers the whole map, is hidden so it
      can't catch clicks meant for the searched area's polygons below it. Hidden,
      never removed: Leaflet's canvas, once removed and added back, keeps a stale

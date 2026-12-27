@@ -3671,7 +3671,9 @@ test('live alerts: NWS colours, readable popup text, one view request at a time'
   assert.doesNotMatch(toggle, /removeLayer\(alertAreaGroup\)/);
   assert.doesNotMatch(toggle, /removeLayer\(liveAlertsRenderer\)/);
   assert.match(html, /#map:not\(\.live-alerts-on\) \.leaflet-liveAlerts-pane \{ display: none; \}/);
-  assert.match(html, /#map\.live-alerts-on \.wx-alert-area,\s*#map\.live-alerts-on \.alert-area-label:not\(\.live-area-label\) \{ display: none; \}/);
+  assert.match(html, /#map\.live-alerts-on \.wx-alert-area \{ display: none; \}/);
+  // (Its labels keep their size: one drawn while hidden would come back off-centre.)
+  assert.match(html, /#map\.live-alerts-on \.alert-area-label:not\(\.live-area-label\) \{ visibility: hidden; \}/);
   // Live mode: name chips on the live areas, and the banner lists the alerts in
   // view (rebuilt only when that set changes), following every move of the map.
   assert.match(html, /map\.on\('moveend', \(\) => \{\s*if \(!liveAlertsOn\) return;[\s\S]*?liveViewPending = true;[^\n]*\n\s*liveViewGen\+\+;[^\n]*\n\s*renderLiveView\(\);/);

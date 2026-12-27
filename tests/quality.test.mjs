@@ -1535,6 +1535,9 @@ test('alert banner text is phone-readable and NWS hard wraps are unwrapped', () 
     '* WHERE...Portions of central and eastern Virginia.\n\n' +
     'Use extra caution when driving.\n* Secure outdoor objects.');
   assert.equal(unwrapAlertText(null), '');
+  // A word wrapped at its hyphen is joined whole; "north- and east-facing" keeps its space.
+  assert.equal(unwrapAlertText('Highest surf on west-\nfacing beaches, north-\nand east-facing ones.'),
+    'Highest surf on west-facing beaches, north- and east-facing ones.');
   // The NWS "&&" end-of-section marker is not shown to readers.
   assert.equal(unwrapAlertText('Stay indoors.\n\n&&\n\nMore later.'), 'Stay indoors.\n\nMore later.');
 

@@ -5116,8 +5116,10 @@ function escapeHtml(s) {
  * Re-flow NWS alert text for display.  NWS products are hard-wrapped at about
  * 69 characters, so a single newline is only a line wrap in the middle of a
  * sentence and becomes a space.  Blank lines are real paragraph breaks and are
- * kept, as is the line break in front of a "* " or "- " bullet item.  A paragraph
- * that is only "&&" (the NWS end-of-section marker) is dropped.
+ * kept, as is the line break in front of a "* " or "- " bullet item.  A word
+ * wrapped at its hyphen ("west-⏎facing") is joined without a space — but not
+ * "north-⏎and east-facing", which has one.  A paragraph that is only "&&" (the
+ * NWS end-of-section marker) is dropped.
  * @param   {string} text - raw `description` or `instruction` from the feed
  * @returns {string} text with paragraphs separated by one blank line
  */
@@ -5125,7 +5127,9 @@ function unwrapAlertText(text) {
   return String(text || '')
     .replace(/\r\n?/g, '\n')                          // normalise Windows/old-Mac line endings
     .split(/\n[ \t]*\n+/)                             // split into paragraphs at blank lines
-    .map(para => para.trim().replace(/\n(?![ \t]*[*-] )[ \t]*/g, ' '))   // join wrapped lines
+    .map(para => para.trim()
+      .replace(/([a-z]-)\n[ \t]*(?!(?:and|or|to)\b)(?=[a-z])/gi, '$1')   // join a word wrapped at its hyphen
+      .replace(/\n(?![ \t]*[*-] )[ \t]*/g, ' '))                         // join wrapped lines
     .filter(para => para && para !== '&&')            // drop NWS "&&" section-end markers
     .join('\n\n');
 }

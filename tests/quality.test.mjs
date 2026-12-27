@@ -3009,9 +3009,11 @@ test('alert refresh commits its signature only after rendering succeeds', async 
     let currentLon = 2;
     let lastAlertSignature = 'old';
     let alertAreasNeedRetry = false;
+    const liveAlertsOn = false;
+    let bannerDraws = 0;
     async function fetchAlerts() { return alerts; }
     function alertsSignature() { return 'new'; }
-    function renderAlertBanner() { throw new Error('malformed alert'); }
+    function renderAlertBanner() { bannerDraws++; throw new Error('malformed alert'); }
     function flagStationsInAlerts() {}
     function renderAlertAreas() {}
     const console = { error() {} };
@@ -3022,10 +3024,11 @@ test('alert refresh commits its signature only after rendering succeeds', async 
     let currentViewport = null;
     const document = { hidden: false };
     async ${extractFunction('refreshAlerts')}
-    return { refreshAlerts, signature: () => lastAlertSignature };
+    return { refreshAlerts, signature: () => lastAlertSignature, bannerDraws: () => bannerDraws };
   `)([{ id: 'watch-1' }]);
 
   await refreshHarness.refreshAlerts();
+  assert.equal(refreshHarness.bannerDraws(), 1);
   assert.equal(refreshHarness.signature(), 'old');
 });
 

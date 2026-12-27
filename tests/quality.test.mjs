@@ -1159,7 +1159,7 @@ const escapeHtmlSource = html.match(/function escapeHtml\(s\) \{[\s\S]*?\r?\n\}/
 /** The forecast rows' sun, air and pressure helpers, to run in a vm alongside the renderers. */
 const forecastExtrasSource = ['sunTimes', 'isoOffsetMinutes', 'clockLabel', 'durationLabel', 'utcHourKey',
   'hasAir', 'hasPressure', 'aqiCategory', 'aqiHtml', 'hpaToInHg', 'forecastRowExtras', 'sunBands',
-  'heatIndexF', 'forecastHeatIndex', 'heatCategory', 'feelsPath'].map(extractFunction).join('\n');
+  'heatIndexF', 'forecastHeatIndex', 'heatCategory', 'feelsPath', 'sunIsUp'].map(extractFunction).join('\n');
 /** The hour strip's helpers (the HOURLY tab's glance), for the same vms. */
 const hourStripSource = ['STRIP_COL', 'STRIP_CURVE', 'STRIP_COMPASS', 'STRIP_ROWS', 'STRIP_PAD_TOP', 'weekNum']
   .map(name => html.match(new RegExp(`const ${name}\\s*=.*;`))[0]).join('\n') + '\n' +
@@ -4759,6 +4759,18 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
   assert.match(hours, /fc-hour-time">10 PM</);
   assert.match(hours, /fc-hour-time">12 AM</);
   assert.doesNotMatch(hours, /fc-hour-air/);
+  // An hour's icon follows the sun at the place, not the NWS's fixed 6 AM to 6 PM day.
+  const juneEvening = { ...hour('2027-06-21T19:00:00-06:00', '2027-06-21T20:00:00-06:00'), isDaytime: false };
+  const decemberEvening = { ...hour('2026-12-21T17:00:00-07:00', '2026-12-21T18:00:00-07:00'), isDaytime: true };
+  const denver = { lat: 39.74, lon: -104.99 };
+  const icon = (h, point) => r.renderForecastHours([h], Date.parse(h.startTime), null, point).match(/fc-icon" aria-hidden="true">([^<]+)</)[1];
+  assert.equal(icon(juneEvening, denver), '☀️');
+  assert.equal(icon(decemberEvening, denver), '🌙');
+  assert.equal(icon(juneEvening), '🌙', 'no place: as the NWS says');
+  // (By the middle of the hour: the sun rises at 7:20 here, so 7 AM is a sunny hour.)
+  assert.equal(icon(hour('2026-12-27T07:00:00-07:00', '2026-12-27T08:00:00-07:00'), denver), '☀️');
+  // …in the hour strip over the list too.
+  assert.match(extractFunction('renderHourStrip'), /fc-strip-icon">' \+ forecastEmoji\(p\.shortForecast, sunIsUp\(p, nights\)\)/);
   // Each hour gets its air quality and pressure, matched by UTC hour (23:00 at UTC-5 = 04 UTC).
   const aired = r.renderForecastHours([hour('2026-10-01T23:00:00-05:00', '2026-10-02T00:00:00-05:00')], now,
     { aqi: new Map([['2026-10-02T04', { value: 44, pollutant: 'ozone' }]]), pressure: new Map([['2026-10-02T04', 1013.25]]) });
@@ -5590,13 +5602,14 @@ test('hourly: the next hours at a glance — temperature curve, rain, wind, air,
     ${['forecastLocalTime', 'forecastHourLabel', 'forecastDegrees', 'forecastEmoji', 'forecastTemp'].map(extractFunction).join('\n')}
     ${forecastExtrasSource}
     ${hourStripSource}
-    return { renderHourStrip };
+    return { renderHourStrip, sunBands };
   })()`, { Date, escapeHtml });
   const { hours, extras, point } = sampleWeek();   // from 6 PM Saturday, Denver
   hours[1].windDirection = 'NNE'; hours[1].windSpeed = '5 to 10 mph';
   hours[2].windDirection = 'Variable';
   const now = Date.parse('2026-10-03T18:20:00-06:00');
-  const strip = k.renderHourStrip(hours.slice(0, 30), now, extras, point);
+  const nights = k.sunBands(Date.parse(hours[0].startTime), Date.parse(hours[29].endTime), point, hours[0].startTime);
+  const strip = k.renderHourStrip(hours.slice(0, 30), now, extras, nights);
   // One column per hour; the first hour is "Now"; midnight shows the day's name.
   assert.equal((strip.match(/class="fc-strip-col[ "]/g) || []).length, 30);
   assert.match(strip, /<div class="fc-strip-col fc-strip-now" data-hour="0"><span class="fc-strip-time">Now<\/span>/);
@@ -5682,7 +5695,7 @@ test('hourly: the next hours at a glance — temperature curve, rain, wind, air,
   assert.doesNotMatch(bare, /fc-strip-band|class="fc-strip-sun"/);
   // Drawn for the eye: the list below reads the same hours out; ‹ › are mouse-only.
   assert.match(strip, /<button type="button" class="fc-strip-nav fc-strip-next" aria-hidden="true" tabindex="-1" title="Later hours">›<\/button>/);
-  assert.equal(k.renderHourStrip(hours.slice(0, 1), now, extras, point), '');
+  assert.equal(k.renderHourStrip(hours.slice(0, 1), now, extras, nights), '');
   // The CSS column and curve row match the drawing's numbers.
   assert.match(html, /\.fc-strip-col \{[^}]*flex: 0 0 56px; width: 56px;/);
   // The rows come from one table: the graph's top is 8 + 18 + 32 = 58 and its height 124.

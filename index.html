@@ -8426,6 +8426,18 @@ function renderForecastDays(periods, extras, point) {
 }
 
 /**
+ * Whether the sun is up at the middle of an hourly period, for its icon. The NWS's own
+ * isDaytime is always 6 AM to 6 PM: a moon over a sunny June evening, a sun in a dark
+ * December one. It is used only where the sun's times can't be told.
+ * @param {Object[]|null} nights - the sunBands around that hour (null: not known)
+ */
+function sunIsUp(period, nights) {
+  if (!nights) return period.isDaytime;
+  const middle = (Date.parse(period.startTime) + Date.parse(period.endTime)) / 2;
+  return !nights.some(band => middle >= band.from && middle < band.to);
+}
+
+/**
  * The next 48 hours (hours already over are skipped): at a glance in the hour
  * strip (renderHourStrip), then in full, under a heading per day, each hour with
  * its heat index (when it feels hotter), humidity, air quality and pressure where known.
@@ -8435,6 +8447,9 @@ function renderForecastDays(periods, extras, point) {
 function renderForecastHours(periods, now = Date.now(), extras, point) {
   const upcoming = periods.filter(period => Date.parse(period?.endTime) > now).slice(0, 48);
   if (!upcoming.length) return '<p class="fc-empty">The NWS sent no hourly forecast.</p>';
+  const first = upcoming[0], last = upcoming[upcoming.length - 1];
+  const nights = point && isoOffsetMinutes(first.startTime) != null
+    ? sunBands(Date.parse(first.startTime), Date.parse(last.endTime), point, first.startTime) : null;
   let lastDay = '';
   const rows = upcoming.map(period => {
     const when = forecastLocalTime(period.startTime);
@@ -8463,7 +8478,7 @@ function renderForecastHours(periods, now = Date.now(), extras, point) {
         cell('press', hpa != null ? hpaToInHg(hpa) + ' inHg' : '') + '</span>' : '';
     return `${heading}<li class="fc-hour">
       <span class="fc-hour-time">${when ? forecastHourLabel(when.hour) : ''}</span>
-      <span class="fc-icon" aria-hidden="true">${forecastEmoji(period.shortForecast, period.isDaytime)}</span>
+      <span class="fc-icon" aria-hidden="true">${forecastEmoji(period.shortForecast, sunIsUp(period, nights))}</span>
       <span class="fc-temp">${forecastTemp(period)}${feels != null ? '<span class="fc-hour-feels">feels ' + feels + '°F</span>' : ''}</span>
       <span class="fc-hour-pop" style="--pop:${pop != null ? Math.round(pop) : 0}%">${popText}</span>
       <span class="fc-hour-short">` + cell('sky', escapeHtml(period.shortForecast || '')) +
@@ -8474,7 +8489,7 @@ function renderForecastHours(periods, now = Date.now(), extras, point) {
   const head = '<li class="fc-hour fc-hour-head" aria-hidden="true"><span>Time</span><span></span>' +
     '<span>Temperature</span><span>Rain</span><span>Sky</span><span>Wind</span><span>Humidity</span>' +
     (extras && (extras.aqi.size || extras.pressure.size) ? '<span>Air quality</span><span>Pressure</span>' : '') + '</li>';
-  return renderHourStrip(upcoming, now, extras, point) + `<ul class="fc-hours">${head}${rows.join('')}</ul>`;
+  return renderHourStrip(upcoming, now, extras, nights) + `<ul class="fc-hours">${head}${rows.join('')}</ul>`;
 }
 
 /* ── The hours at a glance (every screen) ────────────────────────────────────
@@ -8564,7 +8579,7 @@ function feelsPath(hours) {
 }
 
 /** The hour strip as HTML ('' with fewer than two hours). */
-function renderHourStrip(hours, now, extras, point) {
+function renderHourStrip(hours, now, extras, nights) {
   const t0 = Date.parse(hours[0]?.startTime), t1 = Date.parse(hours[hours.length - 1]?.endTime);
   if (hours.length < 2 || !(t1 > t0)) return '';
   const x = t => (t - t0) / 3_600_000 * STRIP_COL;
@@ -8625,7 +8640,7 @@ function renderHourStrip(hours, now, extras, point) {
     return '<div class="fc-strip-col' + (newDay ? ' fc-strip-day' : '') + (isNow ? ' fc-strip-now' : '') +
         '" data-hour="' + i + '">' +
       '<span class="fc-strip-time">' + escapeHtml(time) + '</span>' +
-      '<span class="fc-strip-icon">' + forecastEmoji(p.shortForecast, p.isDaytime) + '</span>' +
+      '<span class="fc-strip-icon">' + forecastEmoji(p.shortForecast, sunIsUp(p, nights)) + '</span>' +
       '<span class="fc-strip-curve"></span><span class="fc-strip-sunrow"></span>' +
       '<span class="fc-strip-rain">' + (rain > 0 ? '<i style="height:' + Math.max(2, Math.round(rain / 100 * 30)) + 'px"></i>' : '') +
         '<small' + (rain != null && rain < 10 ? ' class="fc-strip-faint"' : '') + '>' + (rain != null ? rain + '%' : '') + '</small></span>' +
@@ -8683,10 +8698,10 @@ function renderHourStrip(hours, now, extras, point) {
   // The nights, and when the sun sets and rises (on the clock of the hour it falls
   // in: the 48 hours can span a daylight-saving change).
   const offsetAt = t => isoOffsetMinutes((hours.find(p => t < Date.parse(p.endTime)) || hours[0]).startTime);
-  const nights = [], marks = [];
-  for (const band of sunBands(t0, t1, point, hours[0].startTime)) {
+  const shades = [], marks = [];
+  for (const band of nights || []) {
     const from = Math.max(band.from, t0), to = Math.min(band.to, t1);
-    if (to > from) nights.push('<span class="fc-strip-band fc-wk-' + band.kind + '" style="left:' + weekNum(x(from)) +
+    if (to > from) shades.push('<span class="fc-strip-band fc-wk-' + band.kind + '" style="left:' + weekNum(x(from)) +
       'px;width:' + weekNum(x(to) - x(from)) + 'px"></span>');
     const sunset = band.kind === 'dusk' || band.kind === 'twilight' ? band.from : null;
     const sunrise = band.kind === 'dawn' || band.kind === 'twilight' ? band.to : null;
@@ -8718,7 +8733,7 @@ function renderHourStrip(hours, now, extras, point) {
     '<div class="fc-strip" data-from="' + t0 + '" aria-hidden="true" tabindex="-1" style="--strip-rows:' +
         Object.values(rows).map(h => h + 'px').join(' ') + '">' +
       '<div class="fc-strip-labels">' + labels + '</div>' +
-      '<div class="fc-strip-cols" style="width:' + width + 'px">' + nights.join('') + rules + cols + curve + lines + marks.join('') + '</div>' +
+      '<div class="fc-strip-cols" style="width:' + width + 'px">' + shades.join('') + rules + cols + curve + lines + marks.join('') + '</div>' +
     '</div>' +
     // Mouse-only, like the strip they scroll: screen readers have the list.
     '<button type="button" class="fc-strip-nav fc-strip-prev" aria-hidden="true" tabindex="-1" title="Earlier hours">‹</button>' +

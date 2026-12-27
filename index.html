@@ -5028,6 +5028,35 @@ function fitAlertPopup(options, clientX, clientY) {
   options.maxHeight = Math.max(120, mapBox.height - top - bottom - 60);
 }
 
+/** Whether the user has moved or zoomed the map since the newest popup opened. */
+let userMovedMap = false;
+map.on('dragstart zoomstart', () => { userMovedMap = true; });
+// (The arrow keys move the map only while it has the focus itself.)
+map.on('keydown', ({ originalEvent: { key, target } }) => {
+  if (target === map.getContainer() && /^Arrow/.test(key)) userMovedMap = true;
+});
+map.on('popupopen', () => { userMovedMap = false; });
+
+/**
+ * The alert list, redrawn, can have grown over the alert popup the user is reading (on
+ * a phone, over its title and ×): then fit the popup again, which moves the map just
+ * enough or folds a list too long for that. Not once the user has moved the map: it
+ * would jump back, even in the middle of their drag.
+ */
+function keepAlertPopupClear() {
+  const popup = activeAlertAreaOwner?.getPopup() || livePopup;
+  if (!popup || userMovedMap) return;
+  const el = popup.getElement();
+  const box = el.getBoundingClientRect(), list = alertBanner.getBoundingClientRect();
+  if (list.left >= box.right || list.right <= box.left || list.top >= box.bottom || list.bottom <= box.top) return;
+  const mapBox = map.getContainer().getBoundingClientRect(), tip = map.latLngToContainerPoint(popup.getLatLng());
+  fitAlertPopup(popup.options, mapBox.left + tip.x, mapBox.top + tip.y);
+  // Updating writes the text anew, scrolled to its top: go back to where the reader was.
+  const text = el.querySelector('.leaflet-popup-content'), scrollTop = text.scrollTop;
+  popup.update();
+  text.scrollTop = scrollTop;
+}
+
 document.addEventListener('click', prepareAlertPopupPan, { capture: true });
 /** Whether the most recent pointer press started on the map (see the click-away guard). */
 let pressStartedInMap = false;
@@ -6276,6 +6305,7 @@ function showAlerts(alerts) {
   if (!liveAlertsOn) renderAlertBanner(alerts);   // live mode: the banner lists what's in view (14C)
   flagStationsInAlerts(alerts);
   renderAlertAreas(alerts);
+  keepAlertPopupClear();
   // Commit only after synchronous rendering succeeds. If malformed data throws,
   // the next timer tick must be allowed to try this payload again.
   lastAlertSignature = alertsSignature(alerts);
@@ -7273,6 +7303,7 @@ function renderLiveBanner() {
   liveBannerFeatures = features;
   prefetchLiveAlertRecords();   // first, so the headers know which places are on the way
   renderAlertBanner(features, true);
+  keepAlertPopupClear();
 }
 
 /** The live alerts the banner lists now (for loading their records). */

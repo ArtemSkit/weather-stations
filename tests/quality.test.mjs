@@ -2913,6 +2913,7 @@ test('only transient zone geometry failures are retried without resetting an unc
     function alertsSignature() { return 'unchanged'; }
     function renderAlertAreas() { areaRenderCount++; }
     let shownAlerts = [];
+    function keepAlertPopupClear() {}
     ${extractFunction('showAlerts')}
     let currentViewport = null;
     const document = { hidden: false };
@@ -2988,6 +2989,54 @@ test('alerts that arrive later leave the areas already drawn, and an open popup,
   kit.clearAlertAreas();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([kit.drawn(), kit.openLayer()], [[], null]);
+});
+
+test('an open area popup moves clear of an alert list that grew over it', () => {
+  const calls = [];
+  const text = { scrollTop: 60 };
+  const popup = { options: {}, getLatLng: () => 'spot', update: () => { calls.push('update'); text.scrollTop = 0; },   // (as Leaflet does)
+    getElement: () => ({ getBoundingClientRect: () => ({ left: 20, right: 350, top: 300, bottom: 700 }), querySelector: () => text }) };
+  const kit = { activeAlertAreaOwner: { getPopup: () => popup }, livePopup: null, userMovedMap: false, bottom: 290, right: 367,
+    alertBanner: { getBoundingClientRect: () => ({ left: 8, right: kit.right, top: 108, bottom: kit.bottom }) },
+    map: { getContainer: () => ({ getBoundingClientRect: () => ({ left: 0, top: 100 }) }), latLngToContainerPoint: () => ({ x: 180, y: 620 }) },
+    fitAlertPopup: (options, x, y) => calls.push([options === popup.options, x, y]) };
+  const keepClear = vm.runInNewContext(`(${extractFunction('keepAlertPopupClear')})`, kit);
+  keepClear();
+  assert.deepEqual(calls, [], 'the map stays put while nothing is covered');
+  Object.assign(kit, { bottom: 470, right: 15 });
+  keepClear();
+  assert.deepEqual(calls, [], '…nor by a list beside it');
+  Object.assign(kit, { right: 367, userMovedMap: true });
+  keepClear();
+  assert.deepEqual(calls, [], 'nor once the user has moved the map: it would jump back');
+  kit.userMovedMap = false;
+  keepClear();
+  assert.deepEqual(calls, [[true, 180, 720], 'update']);
+  assert.equal(text.scrollTop, 60, 'the reader keeps their place in the text');
+  kit.activeAlertAreaOwner = null;
+  keepClear();
+  assert.equal(calls.length, 2, 'no popup open');
+  kit.livePopup = popup;
+  keepClear();
+  assert.equal(calls.length, 4, 'a live alert\'s popup too');
+  // Once the list is redrawn, in both modes (and after an alert that is over has gone).
+  assert.match(extractFunction('showAlerts'), /renderAlertBanner\(alerts\);[\s\S]*renderAlertAreas\(alerts\);\s*keepAlertPopupClear\(\);/);
+  assert.match(extractFunction('renderLiveBanner'), /renderAlertBanner\(features, true\);\s*keepAlertPopupClear\(\);/);
+  // Moved by the user: a drag, a zoom or the arrow keys since the popup opened (not the
+  // popup's own auto-pan).
+  const on = {}, moved = vm.runInNewContext(`${html.match(/let userMovedMap = false;[\s\S]*?map\.on\('popupopen'[^\n]*/)[0]} () => userMovedMap`,
+    { map: { on: (names, run) => names.split(' ').forEach(name => { on[name] = run; }), getContainer: () => 'the map' } });
+  assert.deepEqual(Object.keys(on).sort(), ['dragstart', 'keydown', 'popupopen', 'zoomstart']);
+  const press = (key, target) => on.keydown({ originalEvent: { key, target } });
+  on.dragstart();
+  assert.equal(moved(), true);
+  on.popupopen();
+  assert.equal(moved(), false);
+  press('Tab', 'the map');
+  press('ArrowDown', 'the popup\'s text');
+  assert.equal(moved(), false, 'neither moves the map');
+  press('ArrowDown', 'the map');
+  assert.equal(moved(), true);
 });
 
 test('a first alert load is dropped only when its area is replaced', async () => {
@@ -3114,6 +3163,7 @@ test('alert refresh commits its signature only after rendering succeeds', async 
     const console = { error() {} };
     let shownAlerts = [];
     ${extractFunction('isAlertUnexpired')}
+    function keepAlertPopupClear() {}
     ${extractFunction('showAlerts')}
     let currentViewport = null;
     const document = { hidden: false };

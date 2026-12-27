@@ -1663,7 +1663,7 @@
     .fc-hour-short, .fc-hour-air { display: contents; }
     /* Empty cells stay here: they hold their column's place in the table. */
     .fc-hour-short > :empty, .fc-hour-air > :empty { display: block; }
-    /* The chance of rain as a bar behind its number: 100% fills the cell. */
+    /* The chance of precipitation as a bar behind its number: 100% fills the cell. */
     .fc-hour:not(.fc-hour-head) .fc-hour-pop {
       padding: 2px 6px; border-radius: 3px; color: var(--text);   /* readable on the bar */
       background: linear-gradient(90deg, rgba(90,169,255,0.32) var(--pop, 0%), rgba(90,169,255,0.06) 0);
@@ -1760,7 +1760,7 @@
     .fc-wk-day .fc-wk-sunset { font-size: 0.74rem; }   /* (outranks the base rule further down) */
   }
   /* A 720–960 px window: every column keeps what reads at a glance — the sky's
-     icon, the high and low, the chance of rain, the sunset and sunrise and, on a hot
+     icon, the high and low, the chance of precipitation, the sunset and sunrise and, on a hot
      day, how hot it feels ("Feels 102°"). The sky in words, the humidity and the air
      quality go out of sight (still read out with the day; the chart over the days and
      the picked day's details show them), so a column isn't a cramped stack. Slimmer
@@ -1873,7 +1873,7 @@
   .fc-wk-area { fill: url(#fc-wk-heat); fill-opacity: 0.12; }
   .fc-wk-grid { stroke: rgba(113,147,181,0.22); stroke-width: 1; vector-effect: non-scaling-stroke; }
   .fc-wk-rain-bars rect { fill: #5aa9ff; fill-opacity: 0.85; }
-  /* A day's highest chance of rain, over its bar (leaning inwards at the chart's edges). */
+  /* A day's highest chance of precipitation, over its bar (leaning inwards at the chart's edges). */
   .fc-wk-pk {
     position: absolute; transform: translate(-50%, calc(-100% - 2px)); padding: 0 4px; border-radius: 3px;
     background: rgba(17,24,39,0.85); font-family: 'Space Mono', monospace; font-weight: 700; font-size: 0.68rem;
@@ -1975,7 +1975,7 @@
   .fc-strip-rain { align-self: stretch; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; }
   .fc-strip-rain i { width: 18px; border-radius: 3px 3px 0 0; background: #5aa9ff; }
   /* The values under the graph: big enough to read at a glance, in full text; a
-     chance of rain under 10% (next to none) faint. */
+     chance of precipitation under 10% (next to none) faint. */
   .fc-strip-rain small, .fc-strip-wind small { font-size: 0.74rem; font-weight: 700; color: var(--text); white-space: nowrap; }
   .fc-strip-rain small.fc-strip-faint { font-weight: 400; color: var(--text-muted); }
   .fc-strip-wind { display: flex; flex-direction: column; align-items: center; gap: 2px; }
@@ -8398,7 +8398,7 @@ function renderForecastDays(periods, extras, point) {
     const pops = [day, night].map(p => p?.probabilityOfPrecipitation?.value).filter(v => v != null);
     const pop = pops.length ? Math.max(...pops) : null;
     const wind = [main.windDirection, main.windSpeed].filter(Boolean).join(' ');
-    const meta = [pop ? '💧 ' + Math.round(pop) + '% chance of rain' : '', wind ? 'Wind ' + wind : '']
+    const meta = [pop ? '💧 ' + Math.round(pop) + '% chance of precip' : '', wind ? 'Wind ' + wind : '']
       .filter(Boolean).map(escapeHtml).join(' · ');
     const nightSky = day && night && night.shortForecast
       ? '<span class="fc-night-sky">Night: ' + escapeHtml(night.shortForecast) + '</span>' : '';
@@ -8487,7 +8487,7 @@ function renderForecastHours(periods, now = Date.now(), extras, point) {
   });
   // Column names for the table (from an 820 px window; hidden narrower, where rows wrap).
   const head = '<li class="fc-hour fc-hour-head" aria-hidden="true"><span>Time</span><span></span>' +
-    '<span>Temperature</span><span>Rain</span><span>Sky</span><span>Wind</span><span>Humidity</span>' +
+    '<span>Temperature</span><span>Precip</span><span>Sky</span><span>Wind</span><span>Humidity</span>' +
     (extras && (extras.aqi.size || extras.pressure.size) ? '<span>Air quality</span><span>Pressure</span>' : '') + '</li>';
   return renderHourStrip(upcoming, now, extras, nights) + `<ul class="fc-hours">${head}${rows.join('')}</ul>`;
 }
@@ -8496,7 +8496,7 @@ function renderForecastHours(periods, now = Date.now(), extras, point) {
    The HOURLY tab opens with the next 48 hours side by side, one column per hour:
    time, sky and temperature, a curve running through the temperatures (and a
    dashed "feels like" line where humidity makes it feel hotter), then each hour's
-   chance of rain (a bar), wind (an arrow pointing where it blows), humidity and
+   chance of precipitation (a bar), wind (an arrow pointing where it blows), humidity and
    pressure (each a small line chart of its own) and air quality — the nights
    shaded from sunset to sunrise, as in the week.
    It scrolls sideways (swipe, or the ‹ › buttons with a mouse); the row names stay
@@ -8724,7 +8724,7 @@ function renderHourStrip(hours, now, extras, nights) {
   const scale = '<span class="fc-strip-scale">' + ticks.map(t =>
     '<i style="top:' + weekNum(y(t)) + 'px">' + t + '°</i>').join('') + '</span>';
   const key = feelsLine ? '<span class="fc-strip-key"><i></i>feels</span>' : '';   // (short: the column is narrow)
-  const labels = ['', unit, scale, key, 'Rain', 'Wind mph', rows.humidity ? 'Humidity' : '',
+  const labels = ['', unit, scale, key, 'Precip', 'Wind mph', rows.humidity ? 'Humidity' : '',
     rows.air ? 'Air AQI' : '', rows.pressure ? 'Pressure inHg' : '']
     .map(text => (text.startsWith('<') ? text : '<span>' + text + '</span>')).join('');
   return '<div class="fc-strip-wrap">' +
@@ -8778,7 +8778,7 @@ window.addEventListener('resize', () => {
 
 /* ── The week at a glance (from 720 × 600 px) ────────────────────────────────
    On a wide enough screen the 7-day forecast becomes a timeline: one continuous
-   chart of the days' hours — temperature, chance of rain, air quality and
+   chart of the days' hours — temperature, chance of precipitation, air quality and
    pressure, each on its own strip and scale — with every night shaded from sunset
    to sunrise, and the days side by side under it, each day's column right below
    its own hours. Picking a day (or a spot on the chart) shows its full forecast below.
@@ -9015,7 +9015,7 @@ function forecastWeekDayHtml(row, index, selected) {
         sunClock(row.more.sunriseAt) + '</span>'
         : row.more.noSunrise ? '<span class="fc-wk-sunrise fc-wk-nosun"><span aria-hidden="true">🌑 </span>No sunrise</span>' : '') +
       (pop != null ? '<span class="fc-wk-pop"><span aria-hidden="true">💧 </span>' + pop +
-        '%<span class="sr-only"> chance of rain</span></span>' : '') +
+        '%<span class="sr-only"> chance of precipitation</span></span>' : '') +
     '</span>' +
     // How hot the day feels at worst, and its humidity range (from its hours: see forecastRowExtras).
     (row.more.heat != null ? '<span class="fc-wk-feels">Feels <span class="fc-wk-upto">up to </span>' + row.more.heat + '°</span>' : '') +
@@ -9091,12 +9091,15 @@ function weekTempStrip(model) {
 /**
  * The rain strip: each hour's chance as a bar on a 0–50% scale (a week that stays
  * under it: its bars still tall enough to read) or 0–100%, with each day's highest
- * chance written over its bar.
+ * chance written over its bar. "Precipitation": the NWS's chance counts snow and ice too.
  */
 function weekRainStrip(model) {
   const { points, rows } = model;
   const chance = h => h.period.probabilityOfPrecipitation?.value || 0;
   const most = Math.max(0, ...points.map(chance));
+  // None expected: every hour and every day says 0 (the hours end before the last day does).
+  const none = [...points.map(h => h.period), ...rows.flatMap(row => row.parts)]
+    .every(p => p.probabilityOfPrecipitation?.value === 0);
   const top = most <= 50 ? 50 : 100;
   const y = v => WEEK_RAIN.base - v / top * (WEEK_RAIN.base - WEEK_RAIN.top);
   // Each hour spans halfway to its neighbours; its bar leaves a sliver between them.
@@ -9124,10 +9127,10 @@ function weekRainStrip(model) {
   return {
     axis: weekTicks(WEEK_RAIN.height, ticks.map(t => [y(t), t + '%'])),
     plot: '<div class="fc-wk-strip fc-wk-rain" style="height:' + WEEK_RAIN.height + 'px">' +
-      weekName('Chance of rain (%)') +
+      weekName('Chance of precipitation (%)') +
       '<svg viewBox="0 0 ' + WEEK_W + ' ' + WEEK_RAIN.height + '" preserveAspectRatio="none" height="' + WEEK_RAIN.height + '" focusable="false">' +
         weekGrid(ticks.map(y)) + '<g class="fc-wk-rain-bars">' + bars + '</g>' +
-      '</svg>' + peaks + (most ? '' : '<span class="fc-wk-none">No rain expected</span>') + '</div>'
+      '</svg>' + peaks + (none ? '<span class="fc-wk-none">No precipitation expected</span>' : '') + '</div>'
   };
 }
 
@@ -9207,7 +9210,7 @@ function renderForecastWeek(model, now = Date.now()) {
     // (read out below), and the HOURLY tab lists them all.
     '<div class="fc-wk-graph">' +
       (strips.length ? '<div class="fc-wk-axes" aria-hidden="true">' + strips.map(st => st.axis).join('') + '</div>' : '') +
-      '<div class="fc-wk-chart" tabindex="0" role="group" aria-label="Hour by hour: temperature, how hot it feels, chance of rain, humidity, air quality and pressure. Use the arrow keys to go through the hours and Enter to pick that day.">' +
+      '<div class="fc-wk-chart" tabindex="0" role="group" aria-label="Hour by hour: temperature, how hot it feels, chance of precipitation, humidity, air quality and pressure. Use the arrow keys to go through the hours and Enter to pick that day.">' +
         '<div class="fc-wk-back" aria-hidden="true">' + backdrop + '</div>' +
         '<div aria-hidden="true">' + (strips.length ? strips.map(st => st.plot).join('')
           : '<p class="fc-empty">There is no hourly forecast for these days right now.</p>') + '</div>' +
@@ -9237,7 +9240,7 @@ function weekHourHtml(h) {
     '<span class="fc-wk-tip-temp">' + forecastTemp(p) + '</span>',
     h.feels != null ? '<span>Feels like ' + h.feels + '°F</span>' : '',
     p.shortForecast ? '<span>' + escapeHtml(p.shortForecast) + '</span>' : '',
-    pop != null ? '<span>' + Math.round(pop) + '% chance of rain</span>' : '',
+    pop != null ? '<span>' + Math.round(pop) + '% chance of precipitation</span>' : '',
     wind ? '<span>Wind ' + escapeHtml(wind) + '</span>' : '',
     h.rh != null ? '<span>Humidity ' + h.rh + '%</span>' : '',
     h.air ? '<span>' + aqiHtml(h.air.value) + '</span>' : '',

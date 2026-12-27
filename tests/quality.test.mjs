@@ -4711,11 +4711,11 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
   assert.match(rows[0], /Tonight &#60;b&#62;/);
   assert.match(rows[0], /class="fc-lo"><span aria-hidden="true">↓<\/span><span class="sr-only">Low <\/span>68°<\/span><small>20°C<\/small>/);
   assert.doesNotMatch(rows[0], /fc-hi/);
-  assert.match(rows[0], /💧 40% chance of rain · Wind SE 5 mph/);
+  assert.match(rows[0], /💧 40% chance of precip · Wind SE 5 mph/);
   assert.match(rows[0], /⛈️/);
   assert.match(rows[1], /class="fc-hi">[^]*?High <\/span>73°<\/span><span class="fc-lo">[^]*?Low <\/span>63°<\/span><small>23° \/ 17°C<\/small>/);
   assert.match(rows[1], /<span class="fc-night-sky">Night: Mostly Clear<\/span>/);
-  assert.match(rows[1], /💧 60% chance of rain · Wind S 10 mph/, 'the higher of the day and night chances');
+  assert.match(rows[1], /💧 60% chance of precip · Wind S 10 mph/, 'the higher of the day and night chances');
   assert.match(rows[1], /<p><b>Friday:<\/b> Friday details\.<\/p><p><b>Friday Night:<\/b> Friday Night details\.<\/p>/);
   assert.match(rows[2], /High <\/span>90°<\/span><small>32°C<\/small>/);
   assert.doesNotMatch(rows[2], /fc-lo|Night:/);
@@ -5423,13 +5423,13 @@ test('wide screens: day columns, chart strips and the picked day', () => {
   assert.match(dayHtml(polarRow({ sunsetAt: '6:59 PM', sunriseAt: '7:38 AM' }), 0, true),
     /6:59<span class="fc-wk-ampm"> PM<\/span>[^]*7:38<span class="fc-wk-ampm"> AM<\/span>/, 'three digits: the usual room');
   // The chart's label names what its arrow-key read-out says (how hot it feels, humidity).
-  assert.match(heatWeek, /aria-label="Hour by hour: temperature, how hot it feels, chance of rain, humidity, air quality and pressure\./);
+  assert.match(heatWeek, /aria-label="Hour by hour: temperature, how hot it feels, chance of precipitation, humidity, air quality and pressure\./);
   assert.match(heatWeek, /<path class="fc-wk-feels-line" d="M[^"]+"\/><path class="fc-wk-line"/);
   // Each strip's name (with the dashed line's key) is on the chart at its top right:
   // away from the scale numbers and the next days, over the far end, and never
   // crossed by the "now" line near the left.
   assert.match(heatWeek, /<div class="fc-wk-strip fc-wk-temp" style="height:196px"><span class="fc-wk-label">Temperature \(°F\)<span class="fc-wk-key"><i><\/i>feels like<\/span><\/span>/);
-  assert.match(heatWeek, /<span class="fc-wk-label">Chance of rain \(%\)<\/span>/);
+  assert.match(heatWeek, /<span class="fc-wk-label">Chance of precipitation \(%\)<\/span>/);
   assert.match(heatWeek, /<span class="fc-wk-label">Pressure \(inHg\)<\/span>/);
   assert.match(html, /\.fc-wk-label \{\s*position: absolute; top: 4px; right: 8px; z-index: 1;[^}]*max-width: calc\(100% - 16px\); overflow: hidden;/);
   // The chart on top, the day columns under it, then the picked day.
@@ -5469,6 +5469,12 @@ test('wide screens: day columns, chart strips and the picked day', () => {
   // each day's highest chance written over its bar; the air key lists only the
   // categories present, in the axis column; pressure extremes.
   assert.match(week, /<div class="fc-wk-axis" style="height:104px"><span class="fc-wk-tick" style="top:96px">0%<\/span><span class="fc-wk-tick" style="top:69px">25%<\/span><span class="fc-wk-tick" style="top:42px">50%<\/span><\/div>/);
+  // "None expected" only when every hour and day says 0 — not when a chance is unknown,
+  // or a day past the last hour has one.
+  const dry = v => ({ probabilityOfPrecipitation: { value: v } });
+  const noneSaid = (hourly, daily) => /No precipitation expected/.test(k.renderForecastWeek(k.forecastWeekModel(
+    days.map(d => ({ ...d, ...dry(daily) })), hours.map(h => ({ ...h, ...dry(hourly) })), extras, point)));
+  assert.deepEqual([noneSaid(0, 0), noneSaid(null, 0), noneSaid(0, 30), noneSaid(5, 0)], [true, false, false, false]);
   assert.match(week, /<g class="fc-wk-rain-bars"><rect x="[\d.]+" y="[\d.]+" width="[\d.]+" height="[\d.]+"\/>/);
   assert.match(week, /<span class="fc-wk-pk[^"]*" style="left:[\d.]+%;top:[\d.]+px">40%<\/span>/);
   // Two days' peaks an hour apart (Tonight's last, Sunday's first): only the higher
@@ -5634,12 +5640,12 @@ test('hourly: the next hours at a glance — temperature curve, rain, wind, air,
   assert.match(strip, /title="Sunset">🌇 6:(?:3[89]|40) PM<\/span>/);
   assert.match(strip, /title="Sunrise">🌅 (?:6:5\d|7:0\d) AM<\/span>/);
   // Row names stay on the left; air and pressure rows named only when there is data.
-  assert.match(strip, /<div class="fc-strip-labels"><span><\/span><span class="fc-strip-unit">°F<\/span><span class="fc-strip-scale">(?:<i style="top:[\d.]+px">\d+°<\/i>)+<\/span><span class="fc-strip-key"><i><\/i>feels<\/span><span>Rain<\/span><span>Wind mph<\/span><span>Humidity<\/span><span>Air AQI<\/span><span>Pressure inHg<\/span><\/div>/);
+  assert.match(strip, /<div class="fc-strip-labels"><span><\/span><span class="fc-strip-unit">°F<\/span><span class="fc-strip-scale">(?:<i style="top:[\d.]+px">\d+°<\/i>)+<\/span><span class="fc-strip-key"><i><\/i>feels<\/span><span>Precip<\/span><span>Wind mph<\/span><span>Humidity<\/span><span>Air AQI<\/span><span>Pressure inHg<\/span><\/div>/);
   // The heat index: a dashed line on the temperature graph where it feels hotter,
   // each stretch's peak named, and its key under the scale.
   assert.match(strip, /<path class="fc-strip-feels" d="M[^"]+"\/><path class="fc-strip-line"/);
   assert.match(strip, /<text class="fc-strip-val fc-strip-feels-val" x="[\d.]+" y="[\d.]+">feels \d+°<\/text>/);
-  assert.match(strip, /<span class="fc-strip-key"><i><\/i>feels<\/span><span>Rain<\/span>/);
+  assert.match(strip, /<span class="fc-strip-key"><i><\/i>feels<\/span><span>Precip<\/span>/);
   // The graph has a scale: gridlines on round steps, each named in the pinned column
   // at the same height; and each hour's temperature sits right above its dot.
   const ticks = [...strip.matchAll(/<i style="top:([\d.]+)px">(\d+)°<\/i>/g)].map(m => [+m[1], +m[2]]);

@@ -111,7 +111,8 @@ test('a failed newer search keeps the area that is loading or shown', async () =
     let searchGeneration = 0, areaGeneration = 0, stationOpenGeneration = 0;
     let settledSearch = 0, areaLoading = null;
     let refreshTimer = null, activeStationId = null, activeMarkerEl = null;
-    let stationMarkers = [];
+    let stationMarkers = [], appZoom = null;
+    function userZoom() { return 0; }
     const popupPanel = { style: {} };
     const overlayText = {};
     const map = { getContainer: () => ({ classList: { add() {}, remove() {} } }), getZoom: () => 4 };
@@ -180,6 +181,8 @@ test('the ?station deep link follows the same area rule as searches', () => {
   // Its own failure is reported even after a newer search failed (no stuck overlay).
   assert.match(deepLink, /if \(gen !== searchGeneration && !\(area === areaGeneration && mayUpdateSearchUi\(gen\)\)\) return;/);
   assert.match(deepLink, /areaLoading = \{ status: 'LOADING STATION…'/);
+  // Its zoom is the app's choice: the next search may zoom out from it.
+  assert.match(deepLink, /moveMapTo\(lat, lng, 10\);\s*appZoom = 10;/);
   // Closing the panel only returns focus for keyboard use (no surprise map pan).
   assert.match(html, /e\.currentTarget\.matches\(':focus-visible'\)/);
 });
@@ -1441,6 +1444,8 @@ test('alert times never invent an end and show a future start', () => {
   // with a "moveend" of its own.)
   assert.match(zoom, /map\.flyToBounds\(bounds, \{ \.\.\.options, duration: ALERT_FOCUS_FLIGHT_S \}\);[\s\S]*?map\.once\('moveend', show\);/);
   assert.match(html, /const ALERT_FOCUS_FLIGHT_S = 0\.6;/);
+  // Its zoom is the app's choice, not the user's: the next search may zoom out from it.
+  assert.match(zoom, /shown = true;\s*appZoom = map\.getZoom\(\);/);
   // On phones (the banner a strip across the top) the open list would cover the
   // area: it folds first — not remembered for reloads — and the room left for the
   // banner is measured after, with the focus kept on the banner's summary button.
@@ -3170,14 +3175,18 @@ test('search radius: nearby stations only, and the circle edge keeps clear of ma
   assert.match(plot, /if \(!inside\.length\) return undefined;\s*return drawSearchRadius/);
   assert.match(plot, /const onScreenLng = lng \+ 360 \* Math\.round\(\(lon - lng\) \/ 360\);[\s\S]*makeStationMarker\([^)]*onScreenLng\)[\s\S]*stationRecords\.push\(\{ el, lat: la, lng \}\)/);
   // A map smaller than the fit padding is centred, not fitted at a nonsense zoom.
-  const fitCalls = [];
-  const fit = vm.runInNewContext(`(${extractFunction('fitSearchRadius')})`, {
+  const fitCalls = [], smallMap = {
+    appZoom: 7,
     SEARCH_FIT_PAD_X: 80, SEARCH_FIT_PAD_Y: 136, SEARCH_FIT_TOP: 96, SEARCH_FIT_EDGE: 40, SEARCH_FIT_MAX_ZOOM: 11,
     prefersReducedMotion: { matches: false },
-    map: { getSize: () => ({ x: 400, y: 120 }), setView: () => fitCalls.push('setView'), flyToBounds: () => fitCalls.push('fly') }
-  });
+    map: { getSize: () => ({ x: 400, y: 120 }), setView: (at, zoom) => fitCalls.push('setView ' + zoom), flyToBounds: () => fitCalls.push('fly') }
+  };
+  const fit = vm.runInNewContext(`(${extractFunction('fitSearchRadius')})`, smallMap);
+  assert.equal(fit({}, 40, -105, 12), false);
+  assert.equal(smallMap.appZoom, 7, 'a zoom the user chose');
   assert.equal(fit({}, 40, -105), false);
-  assert.deepEqual(fitCalls, ['setView']);
+  assert.deepEqual(fitCalls, ['setView 12', 'setView 8']);
+  assert.equal(smallMap.appZoom, 8, 'the app\'s own: the next search may zoom out from it');
 
   // Never zoom OUT to fit: a user already closer in keeps their zoom (the map
   // just centres on the point); one further out still zooms in to the circle.
@@ -3192,7 +3201,26 @@ test('search radius: nearby stations only, and the circle edge keeps clear of ma
   assert.equal(fitAt(4, 9), true);
   assert.deepEqual(views, [['setView', 14], ['fly']]);
   const loadAt = extractFunction('loadStationsAt');
-  assert.match(loadAt, /const userZoom = map\.getZoom\(\);\s*moveMapTo\(lat, lon, Math\.max\(8, userZoom\)\);[\s\S]*plotStations\(data, lat, lon, userZoom\)/);
+  // The zoom the last search was fitted at is the app's, not the user's: the next may
+  // zoom out from it — once its circle is known, not by dipping out and back in first.
+  // (Read again once the stations are in: `then` is a zoom made while they loaded.)
+  const startAt = (zoom, appZoom, then) => vm.runInNewContext(`let appZoom = ${appZoom}, zoomNow = ${zoom}, moved;
+    ${extractFunction('userZoom')}
+    const lat = 40, lon = -105, map = { getZoom: () => zoomNow }, moveMapTo = (a, b, z) => { moved = zoomNow = z; };
+    ${loadAt.match(/const zoom = map\.getZoom\(\)[\s\S]*?moveMapTo\(lat, lon, startZoom\);/)[0]}
+    zoomNow = ${then} ?? zoomNow;
+    [moved, userZoom(), appZoom].join();`);
+  assert.equal(startAt(10, 10), '10,0,10', 'at the zoom the app chose: stays there, free to zoom out');
+  assert.equal(startAt(14, 10), '14,14,10', 'the user zoomed in: kept');
+  assert.equal(startAt(4, null), '8,0,8');
+  assert.equal(startAt(6, 6), '8,0,8');
+  assert.equal(startAt(7, 7), '7,0,7', 'a phone\'s circle fits at 7: no dip in to 8 and back out');
+  assert.equal(startAt(7, 9), '7,7,9', 'a 7 the user chose is still theirs');
+  assert.equal(startAt(8.6, 8), '9,0,9', 'a flight cut short: not a zoom the user chose');
+  assert.equal(startAt(4, null, 13), '8,13,8', 'zoomed in while the stations loaded: kept too');
+  assert.equal(startAt(4, null, 6.3), '8,0,8', 'still flying as they came in');
+  assert.match(loadAt, /plotStations\(data, lat, lon, userZoom\(\)\)/);
+  assert.match(extractFunction('fitSearchRadius'), /return false; \}\s*appZoom = fitZoom;/);
 
   // The dimming appears once the map has landed (mid-flight Leaflet only scales
   // the old drawing), reaches past the screen while dragging, and covers every
@@ -3459,7 +3487,7 @@ test('live alerts: NWS colours, readable popup text, one view request at a time'
   assert.equal(deferred.loads, 1);
   assert.match(extractFunction('liveSearchLanded'), /setTimeout\(\(\) => \{ if \(!mapMoving\) loadLiveAlerts\(\); \}, 350\);/);
   assert.match(html, /map\.on\('moveend', \(\) => \{\s*if \(!liveAlertsOn\) return;[^\n]*\n[^\n]*\n\s*if \(liveWaitsForSearch\) return;/);
-  assert.match(extractFunction('loadStationsAt'), /plotStations\(data, lat, lon, userZoom\);[\s\S]*?liveSearchLanded\(\);/);
+  assert.match(extractFunction('loadStationsAt'), /plotStations\(data, lat, lon, userZoom\(\)\);[^\n]*[\s\S]*?liveSearchLanded\(\);/);
   // Pin mode: a tap on an alert area places the pin instead of opening a popup.
   const pieces = extractFunction('addLivePiece');
   assert.match(pieces, /layer\.on\('click', e => clickLiveAlert\(props, e\)\);/);
@@ -4300,7 +4328,7 @@ test('forecast: NWS 7-day and hourly forecasts for the searched area, from NOAA 
   assert.match(html, /<dialog id="forecast-dialog" aria-labelledby="forecast-title">/);
   assert.match(html, /role="tab" id="fc-tab-days" aria-selected="true" aria-controls="fc-days"/);
   // Every loaded area (and a ?station link) points FORECAST at itself.
-  assert.match(extractFunction('loadStationsAt'), /plotStations\(data, lat, lon, userZoom\);\s*setForecastPoint\(lat, lon\);/);
+  assert.match(extractFunction('loadStationsAt'), /plotStations\(data, lat, lon, userZoom\(\)\);[^\n]*\s*setForecastPoint\(lat, lon\);/);
   assert.match(html, /stationRecords = \[\{ el: iconEl, lat, lng \}\];\s*setForecastPoint\(lat, lng\);/);
 
   // The loader follows only NOAA's own /gridpoints/ links and reads both forecasts.

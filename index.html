@@ -4650,11 +4650,27 @@ function drawSearchRadius(lat, lon, miles, count, minZoom) {
 }
 
 /**
+ * The zoom the app itself last chose, for a place or an alert's area. While the map is
+ * still at it, the user hasn't zoomed, and the next search may zoom out to fit its own,
+ * wider circle.
+ */
+let appZoom = null;
+
+/**
+ * The zoom the user chose, or 0: the map is at the app's own (appZoom), or at a
+ * fraction (the app's flight, still on its way or cut short by a drag or a new search).
+ */
+function userZoom() {
+  const zoom = map.getZoom();
+  return zoom === appZoom || !Number.isInteger(zoom) ? 0 : zoom;
+}
+
+/**
  * Fit the circle (and the label and rings outside it) on screen. A map with no
  * size (laid out while hidden) can't be fitted — flyToBounds would divide by
  * zero — and one smaller than the padding (a landscape phone with its keyboard
  * up) would get a nonsense zoom, so either is simply centred at a typical zoom.
- * The fit never zooms OUT past `minZoom`, the zoom the user had: when they are
+ * The fit never zooms OUT past `minZoom`, the zoom the user chose: when they are
  * already closer in (Locate Me while zoomed in on a street), the map keeps that
  * zoom and just centres on the point, even if the circle then runs off screen.
  * @param {number} [minZoom=0]
@@ -4663,12 +4679,14 @@ function drawSearchRadius(lat, lon, miles, count, minZoom) {
 function fitSearchRadius(bounds, lat, lon, minZoom = 0) {
   const size = map.getSize();
   if (size.x <= SEARCH_FIT_PAD_X || size.y <= SEARCH_FIT_PAD_Y) {
+    if (minZoom < 8) appZoom = 8;
     map.setView([lat, lon], Math.max(8, minZoom));
     return false;
   }
   const fitZoom = Math.min(SEARCH_FIT_MAX_ZOOM,
     map.getBoundsZoom(bounds, false, L.point(SEARCH_FIT_PAD_X, SEARCH_FIT_PAD_Y)));
   if (minZoom >= fitZoom) { map.setView([lat, lon], minZoom); return false; }
+  appZoom = fitZoom;
   // Room for the label above the circle and a margin elsewhere.
   const options = { paddingTopLeft: [SEARCH_FIT_EDGE, SEARCH_FIT_TOP],
                     paddingBottomRight: [SEARCH_FIT_EDGE, SEARCH_FIT_EDGE], maxZoom: SEARCH_FIT_MAX_ZOOM };
@@ -4760,12 +4778,13 @@ async function loadStationsAt(lat, lon, gen) {
 
   setStatus('loading', 'FETCHING STATIONS…');
   overlayText.textContent = 'Fetching weather stations…';
-  // Zoom 8 is about the size of a typical search circle; once the stations are
-  // in, the map fits the actual circle (plotStations → drawSearchRadius). Neither
-  // zooms OUT: a closer zoom the user already chose is kept, and the map only
-  // moves there (Locate Me while zoomed in on a street stays zoomed in).
-  const userZoom = map.getZoom();
-  moveMapTo(lat, lon, Math.max(8, userZoom));
+  // Zoom 8 is about the size of a typical search circle (7 on a phone); at 7 or closer
+  // the map only moves there. Once the stations are in, it fits the actual circle
+  // (plotStations → drawSearchRadius) — but never zooms OUT past a zoom the user
+  // chose (Locate Me while zoomed in on a street stays zoomed in).
+  const zoom = map.getZoom(), startZoom = zoom < 7 ? 8 : Math.round(zoom);
+  if (userZoom() !== startZoom) appZoom = startZoom;
+  moveMapTo(lat, lon, startZoom);
 
   let data;
   areaLoading = { status: 'FETCHING STATIONS…', overlay: 'Fetching weather stations…' };
@@ -4787,7 +4806,7 @@ async function loadStationsAt(lat, lon, gen) {
   }
   if (area !== areaGeneration) return false;     // a newer area replaced this one
   areaLoading = null;
-  const radiusBox = plotStations(data, lat, lon, userZoom);
+  const radiusBox = plotStations(data, lat, lon, userZoom());   // (they may have zoomed meanwhile)
   setForecastPoint(lat, lon);   // FORECAST now describes this area
   loadNowWeather(stationsByDistance);   // …and the weather now there sits beside it
   liveSearchLanded();           // live alerts waiting for the opening search can load
@@ -5424,6 +5443,7 @@ function zoomToAlert(id, label = '') {
   const show = () => {
     if (shown || seq !== alertFocusSeq) return;
     shown = true;
+    appZoom = map.getZoom();   // (not one the user chose: the next search may zoom out from it)
     showAlertFocus(shapes, label, center);
   };
   if (prefersReducedMotion.matches) {
@@ -10098,6 +10118,7 @@ fabLocate.addEventListener('click', () => {
       // A single station has no search circle: zoom 10 around it, and the alert
       // lookup includes the nearby warning polygons visible there (alertViewportBounds).
       moveMapTo(lat, lng, 10);
+      appZoom = 10;
 
       const stName = data?.properties?.stationName || stationParam;
       const iconEl = makeStationMarker(stationParam, stName, lat, lng);

@@ -7853,7 +7853,8 @@ function forecastEmoji(text, isDaytime) {
   // (Also a station's own words for its sky: "Hail", "Unknown Precipitation", "Mist", "Squalls".)
   if (/rain|shower|drizzle|hail|precip/.test(t)) return '🌧️';
   if (/fog|mist|haze|smoke|dust/.test(t)) return '🌫️';
-  if (/partly|mostly sunny|mostly clear|few clouds/.test(t)) return isDaytime ? '⛅' : '☁️';
+  // (At night: a mostly clear sky is a clear one, a partly cloudy one shows its clouds.)
+  if (/partly|mostly sunny|mostly clear|few clouds/.test(t)) return isDaytime ? '⛅' : /partly/.test(t) ? '☁️' : '🌙';
   if (/cloud|overcast/.test(t)) return '☁️';
   if (/wind|breezy|blustery|squall/.test(t)) return '💨';
   if (/sunny|clear|fair|hot/.test(t)) return isDaytime ? '☀️' : '🌙';

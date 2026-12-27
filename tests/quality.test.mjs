@@ -4545,6 +4545,10 @@ test('the weather now beside FORECAST: the nearest station that has it, kept cur
   // A station's own words for its sky get their icon, not a fair-weather sun.
   const emoji = vm.runInNewContext(`(${extractFunction('forecastEmoji')})`);
   assert.equal(emoji('A Few Clouds', true), '⛅');
+  // At night a mostly clear sky is a clear one; a partly cloudy one shows its clouds.
+  assert.equal(emoji('A Few Clouds', false), '🌙');
+  assert.equal(emoji('Mostly Clear', false), '🌙');
+  assert.equal(emoji('Partly Cloudy', false), '☁️');
   assert.equal(emoji('Mist', true), '🌫️');
   assert.equal(emoji('Hail', true), '🌧️');
   assert.equal(emoji('Unknown Precipitation', false), '🌧️');

@@ -9,7 +9,7 @@ nearby, shows what each one is measuring **right now**, and lays the week ahead 
 
 **No sign-up · No ads · No tracking · No API keys · Installs like an app**
 
-<img src="docs/images/stations.png" alt="WX.MAP over Denver: fourteen weather station badges along the Front Range, the current weather in the header, and one station's live readings in a side panel — temperature, dew point, humidity, wind, visibility, pressure, sky and this hour's chance of rain" width="100%">
+<img src="docs/images/stations.png" alt="WX.MAP over Denver: fourteen weather station badges along the Front Range, the current weather in the header, and one station's live readings in a side panel — temperature, dew point, humidity, wind, visibility, pressure, sky and this hour's chance of precipitation" width="100%">
 
 </div>
 
@@ -22,7 +22,7 @@ WX.MAP shows you the instruments themselves.
 |---|---|---|
 | **Where the numbers come from** | Every official station near you — airports, weather offices — each with its own live readings | One estimate for your city |
 | **Weather warnings** | Every National Weather Service watch, warning and advisory, drawn on the map — in the official colours with LIVE ALERTS on | Alerts as notifications, rarely on a map |
-| **The week ahead** | One chart: temperature, rain, air quality and pressure, day and night, with sunrise and sunset | Seven icons and two numbers per day |
+| **The week ahead** | One chart: temperature, precipitation, air quality and pressure, day and night, with sunrise and sunset | Seven icons and two numbers per day |
 | **What it costs you** | Nothing: no account, no ads, no tracking, no keys | Often ads, sign-ups or premium tiers |
 
 ---
@@ -34,23 +34,23 @@ WX.MAP shows you the instruments themselves.
 Search by **ZIP code, street address** (with suggestions as you type), **coordinates**, a **dropped pin** or **your location**,
 and the stations within about 50 miles appear on the map. Tap one for its readings — temperature (with the heat index
 or wind chill when it matters), dew point, humidity, wind and gusts, pressure, visibility, sky cover and this hour's
-chance of rain — **refreshed every minute** (or as often as you like) while you watch.
+chance of precipitation — **refreshed every minute** (or as often as you like) while you watch.
 The header shows **the weather now** at your spot, from the nearest station that reports both the sky and the temperature.
 
 ### 🗓️ A week at a glance
 
-<img src="docs/images/forecast-week.png" alt="The 7-day forecast as one chart: a temperature curve with each day's high and low, the chance of rain, an air-quality band and a pressure line over shaded nights, with day columns below — Wednesday marked with a gold Veterans Day tag — and the picked day's full forecast" width="100%">
+<img src="docs/images/forecast-week.png" alt="The 7-day forecast as one chart: a temperature curve with each day's high and low, the chance of precipitation, an air-quality band and a pressure line over shaded nights, with day columns below — Friday marked with a gold New Year's Day tag — and the picked day's full forecast" width="100%">
 
 The **FORECAST** button turns the National Weather Service forecast into one continuous chart —
-temperature, rain, **air quality** and **pressure** on a single timeline, nights shaded from sunset to sunrise.
+temperature, precipitation, **air quality** and **pressure** on a single timeline, nights shaded from sunset to sunrise.
 Point at any hour for the details; pick a day for the forecaster's own words.
 Each day shows its **sunset and sunrise**, the heat index on hot, humid days, and **holidays** in gold.
 
 ### ⏱️ Hour by hour
 
-<img src="docs/images/forecast-hourly.png" alt="The hourly forecast: a strip of hours with sky icons, a temperature curve, the chance of rain, wind arrows, humidity, air quality and pressure, above a full table of the next hours" width="100%">
+<img src="docs/images/forecast-hourly.png" alt="The hourly forecast: a strip of hours with sky icons, a temperature curve, the chance of precipitation, wind arrows, humidity, air quality and pressure, above a full table of the next hours" width="100%">
 
-The next 48 hours in one scrollable strip — sky, temperature, rain, wind, humidity, air quality and pressure —
+The next 48 hours in one scrollable strip — sky, temperature, precipitation, wind, humidity, air quality and pressure —
 with sunrise and sunset marked, and the full table below. The forecast opens on whichever view you used last.
 
 ### ⚠️ Warnings, the way forecasters draw them
@@ -67,6 +67,7 @@ with sunrise and sunset marked, and the full table below. The forecast opens on 
 </table>
 
 Active watches, warnings and advisories for your area appear in a **ranked banner** and as **outlined areas** on the map.
+A vague "Special Weather Statement" says **what it's about** — "Strong Thunderstorm", "Patchy dense fog" — right under its name.
 Turn on **LIVE ALERTS** and every alert in view is painted in the official NWS colours, updating as you pan and zoom;
 tap one for how severe it is and when it's in effect. Open an alert in the list and press **Show this area on the map**:
 the map flies there and traces the area with a **moving dashed line**. A station inside a warning gets a pulsing red ring.

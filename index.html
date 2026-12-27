@@ -2077,6 +2077,7 @@
       maxlength="120"
       autocomplete="off"
       inputmode="search"
+      enterkeyhint="search"
       aria-label="Location search"
       role="combobox"
       aria-autocomplete="list"
@@ -9676,6 +9677,9 @@ async function doSearch(knownPlace) {
     showToast('Please enter a ZIP, coordinates, or address');
     return;
   }
+  // On a touch screen the keyboard would stay open over the map about to be found
+  // (after Enter, FIND or a tap on a suggestion alike).
+  if (window.matchMedia('(pointer: coarse)').matches) zipInput.blur();
 
   // A typed search replaces an armed tap/click-to-place, so a later map click
   // (e.g. to close a popup) can't unexpectedly drop a pin over the new results.

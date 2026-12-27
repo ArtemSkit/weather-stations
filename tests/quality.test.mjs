@@ -3323,6 +3323,10 @@ test('keyboard: the focused map shows a ring and a held Enter searches once', ()
   // High Contrast mode drops box-shadow; the transparent outline becomes the ring.
   assert.match(html, /#map:focus-visible::after \{[^}]*outline: 2px solid transparent; outline-offset: -2px;/);
   assert.match(html, /\} else if \(e\.key === 'Enter' && !e\.repeat\) \{[\s\S]{0,200}?else doSearch\(\);/);
+  // On a touch screen every search (Enter, FIND, a suggestion) puts the on-screen
+  // keyboard away — but not one with nothing typed, where typing comes next.
+  assert.match(extractFunction('doSearch'), /if \(!raw\) \{[^}]*return;\s*\}[^;]*if \(window\.matchMedia\('\(pointer: coarse\)'\)\.matches\) zipInput\.blur\(\);/);
+  assert.match(html, /enterkeyhint="search"/);
 });
 
 test('search radius: nearby stations only, and the circle edge keeps clear of markers where the gaps allow', () => {

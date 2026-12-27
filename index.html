@@ -5957,9 +5957,11 @@ function shortAlertLabel(event, subject = '') {
   if (subject && /weather statement$/i.test(e)) {
     // Short enough for a phone ("SHOWERS AND THUNDERSTORMS…" just fits): only what it is
     // about, without what that is doing ("Areas of dense fog have been reported" →
-    // "DENSE FOG…").
-    const topic = subject.replace(/^(?:line|area|band|cluster|pocket)s? of /i, '')
-      .replace(/^(.{3,}?)\s(?:is|are|has|have|will|may|can|could)\s.*/i, '$1…');
+    // "DENSE FOG…") — unless that names the danger: "Rainfall will lead to an increased
+    // threat of landslides" → "THREAT OF LANDSLIDES…".
+    const topic = subject.replace(/^(?:(?:line|area|band|cluster|pocket)s? of |increas(?:ed|ing) (?=(?:threat|risk) ))/i, '')
+      .replace(/^(.{3,}?)\s(?:is|are|has|have|will|may|can|could)\s(?:(?!.*\bnot?\b).*\blead(?:ing)? to (?:an )?increas(?:ed|ing) ((?:threat|risk) (?:of|for)\s.*)|.*)/i,
+        (_, about, danger) => danger || about + '…');
     return clipWords(topic.toUpperCase(), 26);
   }
   const hit = ALERT_SHORT_LABELS[e.toLowerCase()];

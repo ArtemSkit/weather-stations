@@ -1339,6 +1339,17 @@ test('a weather statement says what it is about', () => {
   assert.equal(shortAlertLabel('Special Weather Statement'), 'WX STATEMENT', 'until its subject is known');
   assert.equal(shortAlertLabel('Special Weather Statement', 'Areas of dense fog have been reported'), 'DENSE FOG…');
   assert.equal(shortAlertLabel('Special Weather Statement', 'Thunderstorms no longer expected this evening'), 'THUNDERSTORMS NO LONGER…', 'keeps its "no"');
+  // The danger, not only what brings it (a real one)…
+  for (const cause of ['Rainfall will Continue to Lead', 'Heavy Rainfall will Lead']) {
+    assert.equal(shortAlertLabel('Special Weather Statement', cause + ' to an Increased Threat of Landslides in Western Washington'), 'THREAT OF LANDSLIDES…');
+  }
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Increased threat of landslides continues this week'), 'THREAT OF LANDSLIDES…');
+  // …unless there is none, or it only comes on top of a hazard already named.
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Showers will end with no increased threat of flooding'), 'SHOWERS…');
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Rainfall is not expected to lead to an increased risk of flooding'), 'RAINFALL…');
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Drier weather will end the increased threat of landslides'), 'DRIER WEATHER…');
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Dense fog and an increased risk of slick roads'), 'DENSE FOG AND AN INCREASED…');
+  assert.equal(shortAlertLabel('Special Weather Statement', 'Strong storms will move through tonight with an increased risk of flooding'), 'STRONG STORMS…');
   assert.equal(shortAlertLabel('Marine Weather Statement', 'Showers and thunderstorms over the harbor'), 'SHOWERS AND THUNDERSTORMS…');
   assert.equal(shortAlertLabel('Special Weather Statement', 'Showers and thunderstorms will bring gusty winds'), 'SHOWERS AND THUNDERSTORMS…', 'never only the showers');
   // These names say it better than the start of a sentence would ("INCREASED RISK…").
